@@ -309,6 +309,30 @@ class PointSettlementTest extends TestCase
         $this->assertDatabaseCount('cash_balance_entries', 1);
     }
 
+    public function test_panda_cashback_counts_activity_after_rebate_site_registration_before_binding(): void
+    {
+        [$member, $binding] = $this->scenario();
+        $member->forceFill(['created_at' => now()->subDays(2)])->save();
+        PointRule::query()->firstOrFail()->forceFill(['rebate_tiers' => [
+            ['multiplier_micros' => 1_000_000, 'percent_micros' => 1_000_000],
+        ]])->save();
+        $this->fakeTotals(16_000, 17_000, now()->subDays(1)->toISOString());
+        $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
+        $this->getJson("/api/v1/cashback/{$binding->id}")->assertOk()
+            ->assertJsonPath('data.deposit_cents', 16_000)->assertJsonPath('data.valid_bet_cents', 17_000)
+            ->assertJsonPath('data.current_cents', 160);
+    }
+
+    public function test_panda_cashback_does_not_settle_unverified_pre_registration_activity(): void
+    {
+        [$member, $binding] = $this->scenario();
+        $this->fakeTotals(16_000, 17_000, now()->subDays(2)->toISOString());
+        $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
+        $this->getJson("/api/v1/cashback/{$binding->id}")->assertStatus(503);
+        $this->assertSame(1, $binding->refresh()->baseline_version);
+        $this->assertDatabaseEmpty('cash_balance_entries');
+    }
+
     private function scenario(int $deposit = 16000): array
     {
         config(['services.platform_query.allowed_hosts' => ['partner.example.test']]);
@@ -330,13 +354,13 @@ class PointSettlementTest extends TestCase
         return [$member, $binding];
     }
 
-    private function fakeTotals(int $deposit, int $bet): void
+    private function fakeTotals(int $deposit, int $bet, ?string $registeredAt = null): void
     {
         Http::swap(new Factory);
         Http::fake(['*' => Http::response([
             'result' => ['data' => ['json' => ['userList' => [
                 'total' => 1, 'pageData' => [['id' => 4000000001, 'historicalPay' => $deposit,
-                    'historicalValidBetting' => $bet, 'currency' => 'BRL']],
+                    'historicalValidBetting' => $bet, 'currency' => 'BRL', 'registerTime' => $registeredAt]],
             ]]]],
         ])]);
 

@@ -7,6 +7,7 @@ use App\Models\AdminRole;
 use App\Models\Member;
 use App\Models\Platform;
 use App\Models\PlatformBinding;
+use App\Models\PointRule;
 use App\Models\User;
 use App\Platforms\PlatformAdministration;
 use App\Platforms\PlatformNetwork;
@@ -167,13 +168,14 @@ class WgPlatformQueryTest extends TestCase
         ]);
         $platform->forceFill(['active_query_revision' => 1, 'active_query' => $driver->validateConfiguration($this->configuration())])->save();
         $member = Member::create(['phone' => '11912345678', 'password' => 'member-password']);
+        $member->forceFill(['created_at' => now()->subHour()])->save();
         $binding = PlatformBinding::create([
             'member_id' => $member->id, 'platform_id' => $platform->id, 'platform_account_id' => '4000000001',
-            'query_phone' => $member->phone, 'baseline_deposit_cents' => 0, 'baseline_valid_bet_cents' => 0,
+            'query_phone' => $member->phone, 'baseline_deposit_cents' => 3000, 'baseline_valid_bet_cents' => 5500,
             'baseline_observed_at' => now(),
         ]);
         DB::table('rescue_fund_settings')->where('id', 1)->update([
-            'enabled' => true, 'loss_percent_micros' => 98_000_000,
+            'enabled' => true, 'loss_percent_micros' => 90_000_000,
             'max_wager_tier_micros' => 2_000_000, 'percent_micros' => 3_000_000,
         ]);
 
@@ -186,13 +188,24 @@ class WgPlatformQueryTest extends TestCase
             self::ENDPOINT => function () use ($envelope) {
                 return $envelope(['result' => 0, 'accountDetailInfo' => [
                     'userIdx' => 4000000001, 'siteCode' => '0025', 'registerTime' => now()->setDate(2026, 11, 28)->setTime(4, 0)->timestamp,
-                    'totalPayAmount' => '100', 'validBet' => '125',
+                    'totalPayAmount' => '110', 'validBet' => '125', 'firstPayTime' => now()->setDate(2026, 11, 28)->setTime(6, 30)->timestamp,
                 ]]);
             },
-            'https://wg.example.test/api/foreign/openApi/site/user/betRecords/queryAccountBetRecord' => function (Request $request) use ($envelope, $binding) {
+            'https://wg.example.test/api/foreign/openApi/proxy/user/finance/payOrder/queryByUser' => function (Request $request) use ($envelope, $member) {
+                $parameters = json_decode(openssl_decrypt(base64_decode($request['reqData']), 'aes-128-ecb', self::KEY, OPENSSL_RAW_DATA), true);
+                $this->assertSame('4000000001', $parameters['condition']['userIds']);
+                $row = ['username' => '4000000001', 'orderStatus' => 2, 'payCurrency' => 'BRL'];
+
+                return $envelope(['result' => 0, 'total' => 3, 'list' => [
+                    $row + ['orderNo' => 'before-registration', 'amount' => '10', 'notifyTime' => $member->created_at->timestamp - 1800],
+                    $row + ['orderNo' => 'at-registration', 'amount' => '20', 'notifyTime' => $member->created_at->timestamp],
+                    $row + ['orderNo' => 'after-binding', 'amount' => '80', 'notifyTime' => $member->created_at->timestamp + 7200],
+                ]]);
+            },
+            'https://wg.example.test/api/foreign/openApi/site/user/betRecords/queryAccountBetRecord' => function (Request $request) use ($envelope, $member) {
                 $parameters = json_decode(openssl_decrypt(base64_decode($request['reqData']), 'aes-128-ecb', self::KEY, OPENSSL_RAW_DATA), true);
                 $this->assertSame('4000000001', (string) $parameters['account']);
-                $this->assertSame($binding->created_at->getTimestampMs() - 1, $parameters['endTime']);
+                $this->assertSame($member->created_at->getTimestampMs() - 1, $parameters['endTime']);
 
                 return $envelope(['total' => 2, 'currentPage' => 1, 'ownerBetRecordDTOList' => [
                     ['account' => '4000000001', 'currency' => 'BRL', 'settleStatus' => 2, 'settleTime' => '2026-11-28 14:00:00',
@@ -217,15 +230,25 @@ class WgPlatformQueryTest extends TestCase
                 ]);
             },
         ]);
-        $this->travel(1)->days();
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-11-29T15:05:00Z'));
+        PointRule::query()->firstOrFail()->forceFill(['rebate_tiers' => [
+            ['multiplier_micros' => 1_000_000, 'percent_micros' => 1_000_000],
+        ]])->save();
         $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
+        $this->getJson("/api/v1/cashback/{$binding->id}")->assertOk()
+            ->assertJsonPath('data.deposit_cents', 10_000)->assertJsonPath('data.valid_bet_cents', 10_000)
+            ->assertJsonPath('data.current_cents', 100);
+        app(\App\Points\PointSettlement::class)->dispatchDaily($binding->id, '2026-11-29');
+        $this->assertSame(100, $member->refresh()->available_balance_cents);
+        $this->getJson("/api/v1/cashback/{$binding->id}")->assertOk()
+            ->assertJsonPath('data.deposit_cents', 0)->assertJsonPath('data.current_cents', 0);
         $this->getJson('/api/v1/rescue-fund')->assertOk()
             ->assertJsonPath('data.0.net_loss_cents', 10_050)->assertJsonPath('data.0.amount_cents', 300);
         $baseline = $binding->refresh()->rescue_baseline;
+        $this->assertSame(1000, $baseline['deposit_cents']);
         $this->assertSame(-1025, $baseline['net_profit_cents']);
         $this->assertSame(2500, $baseline['valid_bet_cents']);
-        $this->assertTrue($baseline['starts_at_binding']);
-        $this->assertSame($binding->created_at->toISOString(), $baseline['observed_at']);
+        $this->assertSame($member->created_at->toISOString(), $baseline['observed_at']);
 
         $binding->forceFill(['rescue_baseline' => [
             'observed_at' => now()->toISOString(), 'net_profit_cents' => -11_075,

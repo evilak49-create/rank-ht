@@ -21,6 +21,7 @@ class PointSettlement
     public function __construct(
         private readonly PlatformAdministration $platforms,
         private readonly CashBalance $cash,
+        private readonly RegistrationBaseline $registrationBaseline,
     ) {}
 
     public function totals(Member $member, string $bindingId): array
@@ -38,10 +39,11 @@ class PointSettlement
     public function preview(PlatformBinding $binding): array
     {
         $rule = PointRule::query()->latest('id')->firstOrFail();
-        return Cache::remember("cashback-preview:{$binding->id}:{$binding->baseline_version}:{$rule->id}", 120, function () use ($binding, $rule): array {
+        return Cache::remember("cashback-preview:registration:{$binding->id}:{$binding->baseline_version}:{$rule->id}", 120, function () use ($binding, $rule): array {
             $platform = Platform::query()->available()->findOrFail($binding->platform_id);
             $account = $this->lookupBoundAccount($binding, $platform);
-            $values = $this->quoteValues($binding, $account, pauseOnRegression: false, rule: $rule);
+            $baseline = $this->initialBaseline($binding, $platform, $account);
+            $values = $this->quoteValues($binding, $account, pauseOnRegression: false, rule: $rule, baseline: $baseline);
 
             return [
                 'current_cents' => $values['rebate_cents'],
@@ -66,8 +68,9 @@ class PointSettlement
             return;
         }
         $account = $this->lookupBoundAccount($binding, $platform);
+        $baseline = $this->initialBaseline($binding, $platform, $account);
 
-        DB::transaction(function () use ($binding, $platform, $account, $day): void {
+        DB::transaction(function () use ($binding, $platform, $account, $day, $baseline): void {
             $this->lockPlatform($platform);
             $owner = Member::query()->lockForUpdate()->findOrFail($binding->member_id);
             $current = PlatformBinding::query()->lockForUpdate()->findOrFail($binding->id);
@@ -80,7 +83,7 @@ class PointSettlement
             $quote = PointQuote::create([
                 'member_id' => $owner->id, 'platform_id' => $platform->id, 'platform_binding_id' => $current->id,
                 'baseline_version' => $current->baseline_version, 'dispatch_day' => $day,
-                ...$this->quoteValues($current, $account),
+                ...$this->quoteValues($current, $account, baseline: $baseline),
                 'expires_at' => now(),
             ]);
 
@@ -95,8 +98,9 @@ class PointSettlement
         $binding = PlatformBinding::query()->where('member_id', $member->id)->findOrFail($bindingId);
         $platform = Platform::query()->available()->findOrFail($binding->platform_id);
         $account = $this->lookupBoundAccount($binding, $platform);
+        $baseline = $this->initialBaseline($binding, $platform, $account);
 
-        return DB::transaction(function () use ($member, $binding, $platform, $account): PointQuote {
+        return DB::transaction(function () use ($member, $binding, $platform, $account, $baseline): PointQuote {
             $this->lockPlatform($platform);
             $this->lockMember($member);
             $current = PlatformBinding::query()->lockForUpdate()->findOrFail($binding->id);
@@ -105,7 +109,7 @@ class PointSettlement
             return PointQuote::create([
                 'member_id' => $member->id, 'platform_id' => $platform->id, 'platform_binding_id' => $binding->id,
                 'baseline_version' => $current->baseline_version,
-                ...$this->quoteValues($current, $account),
+                ...$this->quoteValues($current, $account, baseline: $baseline),
                 'expires_at' => now()->addMinutes(10),
             ]);
         }, 3);
@@ -128,8 +132,9 @@ class PointSettlement
         abort_if($binding->settlement_paused_at !== null, 409, '该报价暂不可兑换。');
         $platform = Platform::query()->available()->findOrFail($quote->platform_id);
         $account = $this->lookupBoundAccount($binding, $platform);
+        $baseline = $this->initialBaseline($binding, $platform, $account);
 
-        $result = DB::transaction(function () use ($member, $quote, $platform, $account): PointQuote {
+        $result = DB::transaction(function () use ($member, $quote, $platform, $account, $baseline): PointQuote {
             $this->lockPlatform($platform);
             $owner = $this->lockMember($member);
             $binding = PlatformBinding::query()->lockForUpdate()->findOrFail($quote->platform_binding_id);
@@ -141,7 +146,7 @@ class PointSettlement
             abort_unless($current->status() === 'pending', 409, '报价已过期，请重新查询。');
             abort_unless($binding->baseline_version === $current->baseline_version, 409, '结算基线已更新，请重新查询。');
 
-            $current->fill($this->quoteValues($binding, $account));
+            $current->fill($this->quoteValues($binding, $account, baseline: $baseline));
             if ($current->eligibility !== 'eligible') {
                 $current->save();
 
@@ -205,12 +210,26 @@ class PointSettlement
         return $owner;
     }
 
-    private function quoteValues(PlatformBinding $binding, PlatformAccount $account, bool $pauseOnRegression = true, ?PointRule $rule = null): array
+    private function initialBaseline(PlatformBinding $binding, Platform $platform, PlatformAccount $account): ?array
+    {
+        if ($binding->baseline_version !== 1) {
+            return null;
+        }
+
+        try {
+            return $this->registrationBaseline->forBinding($binding, $platform, $account);
+        } catch (PlatformQueryFailure) {
+            abort(503, '暂时无法核对平台在会员注册前的历史数据。');
+        }
+    }
+
+    private function quoteValues(PlatformBinding $binding, PlatformAccount $account, bool $pauseOnRegression = true, ?PointRule $rule = null, ?array $baseline = null): array
     {
         $rule ??= PointRule::query()->latest('id')->firstOrFail();
         $tiers = PlatformRebateTiers::effective($rule);
-        $deposit = $account->depositCents - $binding->baseline_deposit_cents;
-        $bet = $account->validBetCents - $binding->baseline_valid_bet_cents;
+        $deposit = $account->depositCents - ($baseline['deposit_cents'] ?? $binding->baseline_deposit_cents);
+        $bet = $account->validBetCents - ($baseline['valid_bet_cents'] ?? $binding->baseline_valid_bet_cents);
+        $baselineAt = $baseline['observed_at'] ?? $binding->baseline_observed_at->toISOString();
         $depositBase = BigInteger::of(max(0, $deposit));
         $minimumMultiplier = $tiers[0]['multiplier_micros'] ?? null;
         $required = $this->wagerRequired($depositBase, $minimumMultiplier ?? 0);
@@ -223,7 +242,7 @@ class PointSettlement
 
         $eligibility = match (true) {
             $binding->settlement_paused_at !== null => 'paused',
-            $account->observedAt->lt($binding->baseline_observed_at) => 'stale_snapshot',
+            $account->observedAt->toISOString() < $baselineAt => 'stale_snapshot',
             $deposit < 0 || $bet < 0 => 'regressed',
             $deposit === 0 => 'no_deposit',
             $tiers === [] => 'rebate_disabled',
@@ -242,7 +261,7 @@ class PointSettlement
             'estimated_points' => 0,
             'rebate_cents' => $eligibility === 'eligible' ? $rebate->toInt() : 0,
             'snapshot' => [
-                'baseline_observed_at' => $binding->baseline_observed_at->toISOString(),
+                'baseline_observed_at' => $baselineAt,
                 'observed_at' => $account->observedAt->toISOString(),
                 'observed_deposit_cents' => $account->depositCents,
                 'observed_valid_bet_cents' => $account->validBetCents,

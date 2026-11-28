@@ -110,7 +110,7 @@ class WgPlatformQuery implements PlatformQueryDriver
         }
 
         return new PlatformAccount($account->id, $account->depositCents, $account->validBetCents, $account->observedAt, $profit,
-            CarbonImmutable::createFromTimestampUTC($registeredAt));
+            $account->registeredAt, $account->firstDepositAt);
     }
 
     public function totalsAtBinding(#[SensitiveParameter] array $config, PlatformAccount $account, CarbonImmutable $boundAt): array
@@ -224,6 +224,46 @@ class WgPlatformQuery implements PlatformQueryDriver
         return BigDecimal::of($amount);
     }
 
+    public function depositBefore(#[SensitiveParameter] array $config, PlatformAccount $account, CarbonImmutable $cutoff): int
+    {
+        if ($account->depositCents === 0 || $account->firstDepositAt?->gte($cutoff)) {
+            return 0;
+        }
+
+        $start = $account->registeredAt->toImmutable();
+        $until = $account->observedAt->toImmutable();
+        $before = $total = 0;
+        $seen = [];
+        for ($from = $start; $from->lte($until); $from = $end->addSecond()) {
+            $end = $from->addDays(29)->min($until);
+            for ($page = 1; ; $page++) {
+                $result = $this->queryRecharges($config, ['userIds' => $account->id], null, $account->id, $from, $end, $page);
+                foreach ($result->records as $record) {
+                    if (isset($seen[$record['external_id']]) || $record['recharged_at']->lt($from)
+                        || $record['recharged_at']->timestamp > $end->timestamp) {
+                        throw new PlatformQueryFailure('net_profit_schema');
+                    }
+                    $seen[$record['external_id']] = true;
+                    $total += $record['amount_cents'];
+                    if ($record['recharged_at']->lt($cutoff)) {
+                        $before += $record['amount_cents'];
+                    }
+                }
+                if ($page * PlatformRechargePage::SIZE >= $result->total) {
+                    break;
+                }
+                if ($page === 50) {
+                    throw new PlatformQueryFailure('net_profit_schema');
+                }
+            }
+        }
+        if ($total !== $account->depositCents || ($account->firstDepositAt?->lt($cutoff) && $before === 0)) {
+            throw new PlatformQueryFailure('net_profit_schema');
+        }
+
+        return $before;
+    }
+
     public function rechargePage(
         #[SensitiveParameter] array $config,
         string $boundAccount,
@@ -232,9 +272,21 @@ class WgPlatformQuery implements PlatformQueryDriver
         CarbonImmutable $end,
         int $page,
     ): PlatformRechargePage {
+        return $this->queryRecharges($config, ['account' => $boundAccount], $boundAccount, $providerUserId, $start, $end, $page);
+    }
+
+    private function queryRecharges(
+        #[SensitiveParameter] array $config,
+        array $filter,
+        ?string $boundAccount,
+        string $providerUserId,
+        CarbonImmutable $start,
+        CarbonImmutable $end,
+        int $page,
+    ): PlatformRechargePage {
         $data = $this->signedRequest($config, self::RECHARGE_PATH, [
             'condition' => [
-                'account' => $boundAccount, 'startSuccessTime' => $start->timestamp, 'endSuccessTime' => $end->timestamp,
+                ...$filter, 'startSuccessTime' => $start->timestamp, 'endSuccessTime' => $end->timestamp,
                 'payOrderType' => 2,
             ],
             'current' => $page, 'size' => PlatformRechargePage::SIZE,
@@ -246,8 +298,8 @@ class WgPlatformQuery implements PlatformQueryDriver
         return PlatformRechargePage::fromProvider($data['list'] ?? null, $data['total'] ?? null, function (array $row) use ($boundAccount, $providerUserId): ?array {
             $account = $row['account'] ?? null;
             $userId = $row['userId'] ?? $row['username'] ?? null;
-            if (($account === null && $userId === null)
-                || ($account !== null && $account !== $boundAccount)
+            if (($userId === null && ($account === null || $boundAccount === null))
+                || ($boundAccount !== null && $account !== null && $account !== $boundAccount)
                 || ($userId !== null && ((! is_string($userId) && ! is_int($userId)) || (string) $userId !== $providerUserId))) {
                 throw new PlatformQueryFailure('schema');
             }
@@ -376,6 +428,8 @@ class WgPlatformQuery implements PlatformQueryDriver
                 'currency' => array_key_exists('currency', $detail) ? $detail['currency'] : 'BRL',
                 'totalDeposit' => $detail['totalPayAmount'] ?? null,
                 'validBet' => $detail['validBet'] ?? null,
+                'registerTime' => $detail['registerTime'] ?? null,
+                'firstPayTime' => $detail['firstPayTime'] ?? null,
             ], $siteCode, $profit);
         }
 
@@ -414,7 +468,15 @@ class WgPlatformQuery implements PlatformQueryDriver
             throw new PlatformQueryFailure('schema');
         }
 
-        return new PlatformAccount((string) $id, $this->cents($row['totalDeposit'] ?? null), $this->cents($row['validBet'] ?? null), now()->utc(), $profit);
+        return new PlatformAccount((string) $id, $this->cents($row['totalDeposit'] ?? null), $this->cents($row['validBet'] ?? null), now()->utc(), $profit,
+            $this->accountTime($row['registerTime'] ?? null), $this->accountTime($row['firstPayTime'] ?? null));
+    }
+
+    private function accountTime(mixed $value): ?CarbonImmutable
+    {
+        return (is_int($value) || is_string($value)) && preg_match('/\A[1-9]\d{9}\z/', (string) $value)
+            ? CarbonImmutable::createFromTimestampUTC((int) $value)
+            : null;
     }
 
     private function json(#[SensitiveParameter] string $value): array

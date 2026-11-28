@@ -13,6 +13,7 @@ final readonly class PlatformAccount
         public CarbonInterface $observedAt,
         public ?PlatformNetProfit $netProfit = null,
         public ?CarbonInterface $registeredAt = null,
+        public ?CarbonInterface $firstDepositAt = null,
     ) {}
 
     public function rescueSnapshot(): ?array

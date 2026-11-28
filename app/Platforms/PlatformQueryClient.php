@@ -136,7 +136,17 @@ class PlatformQueryClient implements PlatformQueryDriver
             'panda', $config['endpoint'], $config['admin_host'], (int) $config['tenant_id'], (int) $config['region_id'],
         ]);
 
-        return new PlatformAccount((string) $id, $deposit, $validBet, now()->utc(), $netProfit);
+        $registeredAt = $account['registerTime'] ?? null;
+        $registration = null;
+        if (is_string($registeredAt) && preg_match('/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z\z/', $registeredAt)) {
+            try {
+                $registration = CarbonImmutable::parse($registeredAt);
+            } catch (InvalidFormatException) {
+                // Older deployments may omit the registration time.
+            }
+        }
+
+        return new PlatformAccount((string) $id, $deposit, $validBet, now()->utc(), $netProfit, $registration);
     }
 
     public function rechargePage(
