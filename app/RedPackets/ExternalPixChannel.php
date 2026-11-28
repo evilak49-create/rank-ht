@@ -24,13 +24,20 @@ class ExternalPixChannel
             'balance' => '/api/open/flex/account/balance/get',
             'ips' => '34.151.244.142 35.247.254.113 34.151.211.73 34.151.249.49 34.95.207.120 35.199.116.129',
         ],
+        'winwinpay' => [
+            'label' => 'WinwinPay', 'host' => 'bra.oppay.group',
+            'create' => '/pay/transfer', 'query' => '/pay/transquery', 'balance' => '/pay/balancequery',
+            'ips' => '43.157.129.31 43.157.136.102 43.157.173.211 43.157.159.94',
+        ],
     ];
+
+    public function __construct(private readonly WinwinPixPayout $winwinPay) {}
 
     public static function validateConfiguration(#[SensitiveParameter] array $data): array
     {
         $configuration = Validator::make($data, [
             'driver' => ['required', Rule::in(array_keys(self::PROVIDERS))],
-            'merchant' => ['required', 'string', 'max:80', 'regex:/\A[A-Za-z0-9._-]+\z/'],
+            'merchant' => ['required', 'string', ($data['driver'] ?? null) === 'winwinpay' ? 'max:32' : 'max:80', 'regex:/\A[A-Za-z0-9._-]+\z/'],
             'secret' => ['required', 'string', 'max:255', 'not_regex:/[[:cntrl:]]/'],
             'create' => ['required', 'url:https', 'max:512'],
             'query' => ['required', 'url:https', 'max:512'],
@@ -42,7 +49,7 @@ class ExternalPixChannel
         ])->validate();
 
         foreach (['create', 'query', 'balance'] as $field) {
-            if (! self::validEndpoint($configuration['driver'], $configuration[$field])) {
+            if (! self::validEndpoint($configuration['driver'], $configuration[$field], $field)) {
                 throw ValidationException::withMessages([$field => '请输入该渠道官方网关的 HTTPS API 地址。']);
             }
         }
@@ -50,19 +57,26 @@ class ExternalPixChannel
         return $configuration;
     }
 
-    private static function validEndpoint(string $driver, string $url): bool
+    public static function validEndpoint(string $driver, string $url, string $operation): bool
     {
         $parts = parse_url($url);
 
         return isset(self::PROVIDERS[$driver]) && ($parts['scheme'] ?? null) === 'https'
             && strtolower($parts['host'] ?? '') === self::PROVIDERS[$driver]['host']
-            && ($parts['port'] ?? 443) === 443 && str_starts_with($parts['path'] ?? '', '/api/open/')
+            && ($parts['port'] ?? 443) === 443
+            && ($driver === 'winwinpay'
+                ? ($parts['path'] ?? '') === self::PROVIDERS[$driver][$operation]
+                : str_starts_with($parts['path'] ?? '', '/api/open/'))
             && array_intersect_key($parts, array_flip(['user', 'pass', 'query', 'fragment'])) === [];
     }
 
     public function send(PixWithdrawal $order): PixResult
     {
         $config = $order->payout_configuration;
+        if ($config['driver'] === 'winwinpay') {
+            return $this->winwinPay->send($order);
+        }
+
         $accountKey = $config['driver'] === '4zpay' ? 'account' : 'accountNo';
         $response = $this->request($config, 'create', $this->identifiers($order) + [
             'amount' => $order->amount_cents,
@@ -83,6 +97,10 @@ class ExternalPixChannel
 
     public function lookup(PixWithdrawal $order): PixResult
     {
+        if ($order->payout_configuration['driver'] === 'winwinpay') {
+            return $this->winwinPay->lookup($order);
+        }
+
         $data = $this->request($order->payout_configuration, 'query', $this->identifiers($order));
 
         return $this->result($order, $data) ?? new PixResult('unknown');
@@ -90,6 +108,10 @@ class ExternalPixChannel
 
     public function balance(#[SensitiveParameter] array $config): ?int
     {
+        if ($config['driver'] === 'winwinpay') {
+            return $this->winwinPay->balance($config);
+        }
+
         $data = $this->request($config, 'balance', [$this->merchantField($config['driver']) => $config['merchant']]);
         foreach ($data as $row) {
             if (is_array($row) && ($row['currency'] ?? null) === 'BRL') {
@@ -107,6 +129,10 @@ class ExternalPixChannel
             return false;
         }
 
+        if ($config['driver'] === 'winwinpay') {
+            return $this->winwinPay->verify($data, $config['secret']);
+        }
+
         $signature = $data['sign'];
         unset($data['sign']);
         foreach ($data as $value) {
@@ -120,6 +146,10 @@ class ExternalPixChannel
 
     public function result(PixWithdrawal $order, #[SensitiveParameter] array $data): ?PixResult
     {
+        if ($order->payout_configuration['driver'] === 'winwinpay') {
+            return $this->winwinPay->result($order, $data);
+        }
+
         foreach ($this->identifiers($order) as $field => $expected) {
             $actual = $data[$field] ?? null;
             if ((! is_string($actual) && ! is_int($actual)) || (string) $actual !== $expected) {
@@ -169,7 +199,7 @@ class ExternalPixChannel
 
     private function request(#[SensitiveParameter] array $config, string $operation, #[SensitiveParameter] array $data): array
     {
-        if (! self::validEndpoint($config['driver'], $config[$operation])) {
+        if (! self::validEndpoint($config['driver'], $config[$operation], $operation)) {
             return [];
         }
         $response = Http::acceptJson()->asJson()->withoutRedirecting()->connectTimeout(5)->timeout(15)

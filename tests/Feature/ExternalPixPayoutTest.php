@@ -87,6 +87,84 @@ class ExternalPixPayoutTest extends TestCase
         $this->assertSame(0, $order->member->held_balance_cents);
     }
 
+    public function test_winwinpay_submits_a_signed_form_and_accepts_only_a_matching_signed_callback(): void
+    {
+        [$order, $operator, $channel, $config] = $this->fixture('winwinpay');
+        $number = str_replace('-', '', $order->order_number);
+        $identity = ['mch_id' => 'fixture-merchant', 'out_trade_no' => $number, 'trade_no' => '2926736325558566'];
+        $balance = ['result_code' => 'SUCCESS', 'mch_id' => 'fixture-merchant', 'currency' => 'brl',
+            'wallet' => 'A', 'available_balance' => '4.0099'];
+        $result = $identity + ['result_code' => 'SUCCESS', 'trade_status' => '1', 'total_fee' => '4.00',
+            'currency' => 'brl', 'wallet' => 'A', 'bank_code' => 'PIX', 'present' => '0', 'result_msg' => 'Pagamento concluído + PIX'];
+        Http::fake([
+            $config['balance'] => Http::response($this->winwinSigned($balance)),
+            $config['create'] => Http::response($this->winwinSigned($identity + ['result_code' => 'SUCCESS'])),
+        ])->preventStrayRequests();
+
+        $this->assertSame(400, app(ExternalPixChannel::class)->balance($config));
+        app(PixWithdrawals::class)->approve($order, $operator, 'provider:'.$channel->id);
+        app(PixDelivery::class)->process($order->task->id);
+        $this->assertSame('processing', $order->refresh()->status);
+        Http::assertSent(function (Request $request) use ($config, $number, $order): bool {
+            $fields = $request->data();
+
+            return $request->url() === $config['create'] && $request->hasHeader('Content-Type', 'application/x-www-form-urlencoded')
+                && ($fields['bank_no'] ?? null) === $order->cpf_snapshot && $fields['province'] === $order->cpf_snapshot
+                && $fields['bank_name'] === 'Nome De Teste' && $fields['card_type'] === 'CPF'
+                && $fields['out_trade_no'] === $number && $fields['total_fee'] === '4.00'
+                && $fields['sign'] === $this->winwinSigned(array_diff_key($fields, ['sign' => true]))['sign'];
+        });
+
+        $url = '/api/v1/pix/provider-callback/'.$channel->id;
+        $callback = fn (array $data, string $ip = '192.0.2.30') => $this->call('POST', $url, [], [], [],
+            ['REMOTE_ADDR' => $ip, 'CONTENT_TYPE' => 'application/x-www-form-urlencoded'], http_build_query($data));
+        $callback($this->winwinSigned($result), '192.0.2.31')->assertForbidden();
+        $callback(array_replace($this->winwinSigned($result), ['present' => '1']))->assertForbidden();
+        $callback($this->winwinSigned(array_replace($result, ['total_fee' => '4.01'])))->assertStatus(400);
+        $callback($this->winwinSigned(array_replace($result, ['trade_no' => 'other'])))->assertStatus(400);
+        $this->assertSame(400, $order->member->held_balance_cents);
+        $callback($this->winwinSigned($result))->assertOk()->assertContent('SUCCESS');
+        $callback($this->winwinSigned($result))->assertOk();
+        $this->assertSame('paid', $order->refresh()->status);
+        $this->assertSame(0, $order->member->held_balance_cents);
+    }
+
+    public function test_winwinpay_queries_after_a_timeout_without_submitting_again(): void
+    {
+        [$order, $operator, $channel, $config] = $this->fixture('winwinpay');
+        $result = ['result_code' => 'SUCCESS', 'mch_id' => 'fixture-merchant',
+            'out_trade_no' => str_replace('-', '', $order->order_number), 'trade_no' => '2926736325558566',
+            'trade_status' => 2, 'total_fee' => 4.0, 'currency' => 'brl', 'wallet' => 'A', 'bank_code' => 'PIX'];
+        Http::fake([
+            $config['balance'] => Http::response([], 503),
+            $config['create'] => Http::failedConnection(),
+            $config['query'] => Http::sequence()
+                ->push($this->winwinSigned(array_replace($result, ['trade_status' => 3])))
+                ->push($this->winwinSigned($result)),
+        ])->preventStrayRequests();
+        app(PixWithdrawals::class)->approve($order, $operator, 'provider:'.$channel->id);
+        $delivery = app(PixDelivery::class);
+        $delivery->process($order->task->id);
+        $this->assertSame('unresolved', $order->refresh()->status);
+        $this->travel(6)->minutes();
+        $delivery->process($order->task->id);
+        $this->assertSame('processing', $order->refresh()->status);
+        $this->assertSame($result['trade_no'], $order->channel_reference);
+        $this->travel(6)->minutes();
+        $delivery->process($order->task->id);
+        $this->assertCount(1, Http::recorded(fn (Request $request) => $request->url() === $config['create']));
+        $this->assertSame('failed', $order->refresh()->status);
+        $this->assertSame(1000, $order->member->available_balance_cents);
+    }
+
+    private function winwinSigned(array $fields): array
+    {
+        ksort($fields, SORT_STRING);
+        $message = implode('&', array_map(fn ($key, $value) => $key.'='.$value, array_keys($fields), $fields));
+
+        return $fields + ['sign' => strtoupper(md5($message.'&key=fixture-secret'))];
+    }
+
     public function test_confirmation_blocks_known_insufficiency_and_proceeds_when_balance_is_unavailable(): void
     {
         [$order, $operator, $channel, $config] = $this->fixture('u2cpay');

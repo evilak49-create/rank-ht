@@ -46,4 +46,11 @@ class PixWithdrawal extends Model
     {
         return $this->status === 'pending' || ($this->status === 'processing' && $this->usesManualPayout($task));
     }
+
+    public function canRequestLookup(?PixTask $task): bool
+    {
+        return ($this->payout_number === null || ($this->payout_configuration['driver'] ?? null) === 'winwinpay')
+            && in_array($this->status, ['processing', 'unresolved'], true)
+            && $task?->send_started_at !== null && ! $task->lease_until?->isFuture();
+    }
 }

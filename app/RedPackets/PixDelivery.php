@@ -31,7 +31,7 @@ class PixDelivery
             }
 
             $send = $task->send_started_at === null;
-            if (! $send && $current->payout_number !== null) {
+            if (! $send && $current->payout_number !== null && ($current->payout_configuration['driver'] ?? null) !== 'winwinpay') {
                 $this->recordExternalSubmission($current, $task, new PixResult('unknown'));
 
                 return null;
@@ -65,12 +65,13 @@ class PixDelivery
             $result = new PixResult('unknown');
         }
 
-        $this->withdrawals->withLockedOrder($current, function (PixWithdrawal $order, ?RedPacketRound $round, Member $member, ?PixTask $task) use ($key, $result): void {
+        $this->withdrawals->withLockedOrder($current, function (PixWithdrawal $order, ?RedPacketRound $round, Member $member, ?PixTask $task) use ($key, $result, $send): void {
             if ($task?->lease_key !== $key) {
                 return;
             }
 
-            if ($order->payout_number !== null) {
+            $winwinPay = ($order->payout_configuration['driver'] ?? null) === 'winwinpay';
+            if ($order->payout_number !== null && (! $winwinPay || $send)) {
                 $this->recordExternalSubmission($order, $task, $result);
             } else {
                 $this->applyResult($order, $round, $member, $task, $result);
@@ -85,13 +86,20 @@ class PixDelivery
             'status' => $submitted ? 'processing' : 'unresolved',
             'channel_reference' => $order->channel_reference ?? $result->reference,
         ])->save();
-        $task->forceFill(['next_run_at' => null, 'lease_key' => null, 'lease_until' => null])->save();
+        $task->forceFill([
+            'next_run_at' => ($order->payout_configuration['driver'] ?? null) === 'winwinpay' ? now()->addMinutes(5) : null,
+            'lease_key' => null, 'lease_until' => null,
+        ])->save();
         $this->withdrawals->event($order, $submitted ? 'awaiting_callback' : 'result_unknown');
     }
 
     public function reconcileProviderCallback(PixWithdrawal $order, PixResult $result): void
     {
         $this->withdrawals->withLockedOrder($order, function (PixWithdrawal $current, ?RedPacketRound $round, Member $member, ?PixTask $task) use ($result): void {
+            if (($current->payout_configuration['driver'] ?? null) === 'winwinpay' && $current->channel_reference !== null) {
+                abort_unless($current->channel_reference === $result->reference, 400);
+            }
+
             if (! in_array($current->status, ['processing', 'unresolved'], true) || $task?->send_started_at === null) {
                 return;
             }
@@ -123,15 +131,21 @@ class PixDelivery
     private function applyResult(PixWithdrawal $order, ?RedPacketRound $round, Member $member, PixTask $task, PixResult $result): void
     {
         $reference = $result->reference;
+        $winwinPay = ($order->payout_configuration['driver'] ?? null) === 'winwinpay';
         if ($result->status === 'failed' || ($result->status === 'paid' && filled($reference) && strlen($reference) <= 190)) {
-            $this->withdrawals->finish($order, $round, $member, $task, $result->status, $result->status === 'paid' ? $reference : null);
+            $this->withdrawals->finish($order, $round, $member, $task, $result->status, $result->status === 'paid' || $winwinPay ? $reference : null);
             $this->withdrawals->event($order, $result->status);
 
             return;
         }
 
         $manualReview = $task->send_started_at->lte(now()->subDay());
-        $order->forceFill(['status' => 'unresolved'])->save();
+        $status = $winwinPay && $reference !== null && ! $manualReview ? 'processing' : 'unresolved';
+        $order->forceFill(['status' => $status]);
+        if ($winwinPay && $reference !== null) {
+            $order->channel_reference = $reference;
+        }
+        $order->save();
         $task->forceFill([
             'next_run_at' => $manualReview ? null : now()->addMinutes(5),
             'needs_review_at' => $manualReview ? ($task->needs_review_at ?? now()) : null,

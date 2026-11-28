@@ -168,8 +168,7 @@ class PixWithdrawalResource extends Resource
                         ->action(fn (PixWithdrawal $record) => app(PixWithdrawals::class)->resume($record, self::operator())),
                     Action::make('lookup')->label('申请查单')->requiresConfirmation()
                         ->authorize(fn () => self::allowed('pix.review'))
-                        ->visible(fn (PixWithdrawal $record): bool => $record->payout_number === null && in_array($record->status, ['processing', 'unresolved'], true)
-                            && $record->task?->send_started_at !== null && ! $record->task->lease_until?->isFuture())
+                        ->visible(fn (PixWithdrawal $record): bool => $record->canRequestLookup($record->task))
                         ->action(fn (PixWithdrawal $record) => app(PixWithdrawals::class)->requestLookup($record, self::operator())),
                 ])->label('审核订单')->button()->color('gray'),
                 Action::make('view_payout')->label('出款单')

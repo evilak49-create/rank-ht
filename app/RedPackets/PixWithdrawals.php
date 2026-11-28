@@ -248,8 +248,7 @@ class PixWithdrawals
     {
         abort_unless($operator->hasPermission('pix.review'), 403);
         $this->withLockedOrder($order, function (PixWithdrawal $current, ?RedPacketRound $round, Member $member, ?PixTask $task) use ($operator): void {
-            abort_unless($current->payout_number === null && in_array($current->status, ['processing', 'unresolved'], true)
-                && $task?->send_started_at !== null && ! $task->lease_until?->isFuture(), 409);
+            abort_unless($current->canRequestLookup($task), 409);
             abort_unless($current->payout_configuration !== null || $this->channel->isAvailable(), 503, 'Pix 出款暂未开放。');
             $task->forceFill(['next_run_at' => now()])->save();
             $this->event($current, 'lookup_requested', $operator);

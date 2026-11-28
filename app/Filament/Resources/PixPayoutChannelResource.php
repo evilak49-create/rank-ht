@@ -85,6 +85,8 @@ class PixPayoutChannelResource extends Resource
                 ->visible(fn (PixPayoutChannel $record): bool => $record->driver === 'u2cpay'),
             ListPixPayoutChannels::providerAction('4zpay')->label('编辑配置')
                 ->visible(fn (PixPayoutChannel $record): bool => $record->driver === '4zpay'),
+            ListPixPayoutChannels::providerAction('winwinpay')->label('编辑配置')
+                ->visible(fn (PixPayoutChannel $record): bool => $record->driver === 'winwinpay'),
         ]);
     }
 
