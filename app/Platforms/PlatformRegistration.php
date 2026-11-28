@@ -2,10 +2,12 @@
 
 namespace App\Platforms;
 
+use App\Jobs\PollPlatformRegistration;
 use App\Models\Member;
 use App\Models\Platform;
 use App\Models\PlatformBindingAttempt;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Uri;
@@ -13,6 +15,8 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class PlatformRegistration
 {
+    private const WINDOW_MINUTES = 5;
+
     public function __construct(private readonly BindPlatformAccount $binding) {}
 
     public function launch(Member $member, int $platformId): string
@@ -29,14 +33,29 @@ class PlatformRegistration
             }
 
             if (! $platform->bindings()->whereBelongsTo($owner)->exists()) {
-                $attempt = $this->attempt($owner, $platform);
-                DB::table('platform_registration_intents')->upsert([
-                    'member_id' => $owner->id,
-                    'platform_id' => $platform->id,
-                    'expires_at' => now()->addMinutes(30), // Retained for compatibility with the previous deployment.
-                    'platform_binding_attempt_id' => $attempt->id,
-                    'revoked_at' => null,
-                ], ['member_id', 'platform_id'], ['expires_at', 'platform_binding_attempt_id', 'revoked_at']);
+                $intent = $this->activeIntent($owner, $platform)->lockForUpdate()->first();
+                $previous = isset($intent->platform_binding_attempt_id) ? PlatformBindingAttempt::find($intent->platform_binding_attempt_id) : null;
+                if ($previous === null || $previous->status !== 'processing' || $previous->poll_until === null
+                    || $previous->poll_until->lte(now()) || $previous->registration_phone !== $owner->phone) {
+                    if ($previous?->status === 'processing' && $previous->poll_until !== null) {
+                        $previous->fail($previous->poll_until->lte(now()) ? '5 分钟内未确认平台注册成功。' : '注册手机号已变更。');
+                    }
+                    $deadline = now()->addMinutes(self::WINDOW_MINUTES);
+                    $attempt = PlatformBindingAttempt::create([
+                        'member_id' => $owner->id, 'platform_id' => $platform->id,
+                        'method' => 'automatic', 'status' => 'processing',
+                        'poll_until' => $deadline, 'registration_phone' => $owner->phone,
+                    ]);
+                    DB::table('platform_registration_intents')->upsert([
+                        'member_id' => $owner->id,
+                        'platform_id' => $platform->id,
+                        'expires_at' => $deadline,
+                        'platform_binding_attempt_id' => $attempt->id,
+                        'revoked_at' => null,
+                    ], ['member_id', 'platform_id'], ['expires_at', 'platform_binding_attempt_id', 'revoked_at']);
+                    PollPlatformRegistration::dispatch($attempt->id)
+                        ->delay(PollPlatformRegistration::INTERVAL_SECONDS)->afterCommit();
+                }
             }
 
             return (string) $url->withQuery([
@@ -73,34 +92,115 @@ class PlatformRegistration
                 if ($intent->platform_binding_attempt_id === null) {
                     $this->activeIntent($owner, $platform)->update(['platform_binding_attempt_id' => $attempt->id]);
                 }
+                if ($attempt->poll_until !== null
+                    && ($attempt->status !== 'processing' || $attempt->registration_phone !== $owner->phone || $this->expireIfDue($attempt))) {
+                    return null;
+                }
                 $attempt->update(['callback_at' => now()]);
 
                 return $attempt;
             }, 3);
-            if ($attempt === null) {
+            if ($attempt !== null) {
+                $this->check($attempt, $owner, $platform, $phone, fromPoll: false);
+            }
+        }, 10);
+    }
+
+    public function poll(int $attemptId): ?int
+    {
+        $attempt = PlatformBindingAttempt::query()->with(['member', 'platform'])->find($attemptId);
+        if ($attempt === null || $attempt->method !== 'automatic' || $attempt->status !== 'processing'
+            || $attempt->poll_until === null || $this->expireIfDue($attempt)) {
+            return null;
+        }
+
+        $owner = $attempt->member;
+        $platform = $attempt->platform;
+        if ($owner === null || $platform === null || $owner->disabled_at !== null || $owner->phone !== $attempt->registration_phone
+            || ! $this->activeIntent($owner, $platform)->where('platform_binding_attempt_id', $attempt->id)->exists()
+            || $platform->bindings()->whereBelongsTo($owner)->exists()) {
+            $attempt->fail('注册申请已变更或平台账号已绑定。');
+
+            return null;
+        }
+
+        $interval = PollPlatformRegistration::INTERVAL_SECONDS;
+        $startedAt = now()->timestamp;
+        $firstCheckAt = $attempt->created_at->timestamp + $interval;
+        if ($startedAt < $firstCheckAt) {
+            return $firstCheckAt - $startedAt;
+        }
+
+        if ($platform->status() === 'available') {
+            $this->check($attempt, $owner, $platform, $owner->phone, fromPoll: true);
+        }
+
+        $attempt->refresh();
+        if ($attempt->status !== 'processing' || $this->expireIfDue($attempt)) {
+            return null;
+        }
+
+        return max(1, min($startedAt + $interval, $attempt->poll_until->timestamp) - now()->timestamp);
+    }
+
+    private function check(PlatformBindingAttempt $attempt, Member $owner, Platform $platform, string $phone, bool $fromPoll): void
+    {
+        Cache::lock('platform-registration-lookup:'.$attempt->id, 20)->get(function () use ($attempt, $owner, $platform, $phone, $fromPoll): void {
+            $attempt->refresh();
+            if ($attempt->status === 'succeeded' || ($attempt->poll_until !== null
+                && ($attempt->status !== 'processing' || $this->expireIfDue($attempt)))) {
                 return;
             }
             try {
                 $account = $platform->network->queryDriver()->lookup($platform->active_query, $phone);
                 if ($account === null) {
-                    $attempt->fail(PlatformQueryFailure::label('not_found'));
+                    $this->recordFailure($attempt, PlatformQueryFailure::label('not_found'));
+
+                    return;
+                }
+                if ($attempt->poll_until !== null && ($account->registeredAt === null
+                    ? $fromPoll
+                    : $account->registeredAt->lt($attempt->created_at) || $account->registeredAt->gt($account->observedAt))) {
+                    $this->recordFailure($attempt, '尚未查到本次平台注册的账号。');
 
                     return;
                 }
                 $this->binding->complete($owner, $platform, $phone, $account, function (Member $current, Platform $currentPlatform) use ($phone, $platform, $attempt): void {
-                    abort_if($current->phone !== $phone, 409);
-                    abort_if($currentPlatform->name !== $platform->name, 409);
+                    abort_if($current->phone !== $phone || $currentPlatform->name !== $platform->name, 409);
+                    abort_if($attempt->poll_until?->lte(now()), 409, '5 分钟内未确认平台注册成功。');
                     abort_unless($this->activeIntent($current, $currentPlatform)->where('platform_binding_attempt_id', $attempt->id)->delete() === 1, 409);
                 }, $attempt);
             } catch (PlatformQueryFailure $failure) {
-                $attempt->fail(PlatformQueryFailure::label($failure->kind));
+                $this->recordFailure($attempt, PlatformQueryFailure::label($failure->kind));
             } catch (HttpExceptionInterface $exception) {
                 if (! in_array($exception->getStatusCode(), [401, 403, 404, 409], true)) {
                     throw $exception;
                 }
-                $attempt->fail($exception->getMessage() ?: '会员或平台状态已变更，绑定未完成。');
+                $this->recordFailure($attempt, $exception->getMessage() ?: '会员或平台状态已变更，绑定未完成。');
             }
-        }, 10);
+        });
+    }
+
+    private function expireIfDue(PlatformBindingAttempt $attempt): bool
+    {
+        if (! $attempt->poll_until?->lte(now())) {
+            return false;
+        }
+        PlatformBindingAttempt::query()->whereKey($attempt->id)->where('status', 'processing')->update([
+            'status' => 'failed', 'failure_reason' => '5 分钟内未确认平台注册成功。',
+        ]);
+
+        return true;
+    }
+
+    private function recordFailure(PlatformBindingAttempt $attempt, string $reason): void
+    {
+        if ($attempt->poll_until === null) {
+            $attempt->fail($reason);
+        } elseif (! $this->expireIfDue($attempt)) {
+            PlatformBindingAttempt::query()->whereKey($attempt->id)->where('status', 'processing')
+                ->update(['failure_reason' => mb_substr($reason, 0, 300)]);
+        }
     }
 
     private function activeIntent(Member $member, Platform $platform): Builder

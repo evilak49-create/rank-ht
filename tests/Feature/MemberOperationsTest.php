@@ -126,7 +126,7 @@ class MemberOperationsTest extends TestCase
             ->assertUnprocessable()->assertJsonValidationErrors('phone');
     }
 
-    public function test_auto_binding_displays_timeout_and_late_callback_closes_the_same_attempt(): void
+    public function test_legacy_automatic_binding_still_accepts_a_late_callback(): void
     {
         config(['services.platform_query.allowed_hosts' => ['partner.example.test']]);
         $member = Member::create(['phone' => '11912345678', 'password' => 'test-password']);
@@ -145,6 +145,7 @@ class MemberOperationsTest extends TestCase
         $this->actingAs($member, 'member')->withSession(['member_session_version' => 0])
             ->postJson("/api/v1/platforms/{$platform->id}/registration")->assertOk();
         $attempt = PlatformBindingAttempt::query()->sole();
+        $attempt->update(['poll_until' => null, 'registration_phone' => null]);
         $this->assertSame('processing', $attempt->displayStatus());
         $this->travel(45)->minutes();
         $this->assertSame('timed_out', $attempt->displayStatus());

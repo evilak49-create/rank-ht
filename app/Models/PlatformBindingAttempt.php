@@ -7,12 +7,12 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['member_id', 'platform_id', 'platform_binding_id', 'platform_account_id', 'method', 'status', 'failure_reason', 'callback_at'])]
+#[Fillable(['member_id', 'platform_id', 'platform_binding_id', 'platform_account_id', 'method', 'status', 'failure_reason', 'callback_at', 'poll_until', 'registration_phone'])]
 class PlatformBindingAttempt extends Model
 {
     protected function casts(): array
     {
-        return ['callback_at' => 'datetime'];
+        return ['callback_at' => 'datetime', 'poll_until' => 'datetime'];
     }
 
     public function member(): BelongsTo
@@ -27,16 +27,26 @@ class PlatformBindingAttempt extends Model
 
     public function displayStatus(): string
     {
-        return $this->status === 'processing' && $this->created_at->lte(now()->subMinutes(5))
-            ? 'timed_out'
-            : $this->status;
+        if ($this->status === 'processing') {
+            if ($this->poll_until !== null) {
+                return $this->poll_until->lte(now()) ? 'failed' : 'processing';
+            }
+
+            return $this->created_at->lte(now()->subMinutes(5)) ? 'timed_out' : 'processing';
+        }
+
+        return $this->status;
     }
 
     public function scopeWithDisplayStatus(Builder $query, string $status): Builder
     {
         return match ($status) {
-            'timed_out' => $query->where('status', 'processing')->where('created_at', '<=', now()->subMinutes(5)),
-            'processing' => $query->where('status', 'processing')->where('created_at', '>', now()->subMinutes(5)),
+            'timed_out' => $query->where('status', 'processing')->whereNull('poll_until')->where('created_at', '<=', now()->subMinutes(5)),
+            'processing' => $query->where('status', 'processing')->where(fn (Builder $current) => $current
+                ->where('poll_until', '>', now())->orWhere(fn (Builder $legacy) => $legacy
+                    ->whereNull('poll_until')->where('created_at', '>', now()->subMinutes(5)))),
+            'failed' => $query->where(fn (Builder $current) => $current->where('status', 'failed')
+                ->orWhere(fn (Builder $expired) => $expired->where('status', 'processing')->where('poll_until', '<=', now()))),
             default => $query->where('status', $status),
         };
     }

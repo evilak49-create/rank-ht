@@ -2,11 +2,15 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\PollPlatformRegistration;
 use App\Models\Member;
 use App\Models\Platform;
+use App\Models\PlatformBindingAttempt;
+use App\Platforms\PlatformRegistration;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 class PlatformAutobindTest extends TestCase
@@ -14,6 +18,69 @@ class PlatformAutobindTest extends TestCase
     use RefreshDatabase;
 
     private bool $accountFound = true;
+
+    private bool $invalidResponse = false;
+
+    public function test_early_callback_failure_retries_every_thirty_seconds_and_binds_a_new_account(): void
+    {
+        Queue::fake();
+        [$member, $platform] = $this->fixture();
+        $this->accountFound = false;
+        $this->invalidResponse = true;
+        $this->fakeLookup();
+        $this->launch($member, $platform)->assertOk();
+        $this->launch($member, $platform)->assertOk();
+        $attempt = PlatformBindingAttempt::query()->sole();
+        $job = Queue::pushed(PollPlatformRegistration::class)->sole();
+        $this->assertSame(30, $job->delay);
+
+        $this->getJson($this->callbackUrl($member))->assertOk();
+        $this->assertSame('processing', $attempt->refresh()->status);
+        $this->assertSame('合作方接口响应不符合约定', $attempt->failure_reason);
+        $this->invalidResponse = false;
+        $this->travel(30)->seconds();
+        $job->withFakeQueueInteractions()->handle(app(PlatformRegistration::class));
+        $job->assertReleased(30);
+        $this->assertDatabaseEmpty('platform_bindings');
+
+        $this->accountFound = true;
+        $this->travel(30)->seconds();
+        $job->withFakeQueueInteractions()->handle(app(PlatformRegistration::class));
+        $job->assertNotReleased();
+        $this->assertSame('succeeded', $attempt->refresh()->status);
+        $this->assertDatabaseCount('platform_bindings', 1);
+        $this->getJson($this->callbackUrl($member))->assertOk();
+        Http::assertSentCount(3);
+    }
+
+    public function test_polling_ignores_preexisting_accounts_and_stops_at_five_minutes(): void
+    {
+        Queue::fake();
+        [$member, $platform] = $this->fixture();
+        $registeredAt = now()->subDay()->utc()->toISOString();
+        Http::fake(fn () => Http::response(['result' => ['data' => ['json' => ['userList' => [
+            'total' => 1, 'pageData' => [[
+                'id' => 4000000001, 'historicalPay' => 0, 'historicalValidBetting' => 0,
+                'currency' => 'BRL', 'registerTime' => $registeredAt,
+            ]],
+        ]]]]]));
+
+        $this->launch($member, $platform)->assertOk();
+        $attempt = PlatformBindingAttempt::query()->sole();
+        $job = Queue::pushed(PollPlatformRegistration::class)->sole();
+        $this->travel(30)->seconds();
+        $job->withFakeQueueInteractions()->handle(app(PlatformRegistration::class));
+        $job->assertReleased(30);
+        $this->assertDatabaseEmpty('platform_bindings');
+
+        $this->travel(270)->seconds();
+        $job->withFakeQueueInteractions()->handle(app(PlatformRegistration::class));
+        $job->assertNotReleased();
+        $this->assertSame('failed', $attempt->refresh()->status);
+        $this->getJson($this->callbackUrl($member))->assertOk();
+        Http::assertSentCount(1);
+        $this->assertDatabaseEmpty('platform_bindings');
+    }
 
     public function test_verified_registration_click_enables_one_binding_with_account_snapshots(): void
     {
@@ -57,7 +124,7 @@ class PlatformAutobindTest extends TestCase
 
         $this->travel(2)->hours();
         $this->getJson($this->callbackUrl($member))->assertOk();
-        Http::assertSentCount(2);
+        Http::assertSentCount(1);
 
         $this->accountFound = true;
         $this->postJson("/api/v1/platforms/{$platform->id}/binding", ['phone' => $member->phone])->assertCreated()
@@ -100,12 +167,17 @@ class PlatformAutobindTest extends TestCase
 
     public function test_disabling_then_reenabling_an_account_does_not_restore_the_pending_registration(): void
     {
+        Queue::fake();
         [$member, $platform] = $this->fixture();
         $this->fakeLookup();
         $this->launch($member, $platform)->assertOk();
         $member->changeDisabledStatus(true);
         $member->changeDisabledStatus(false);
 
+        $this->travel(30)->seconds();
+        $job = Queue::pushed(PollPlatformRegistration::class)->sole()->withFakeQueueInteractions();
+        $job->handle(app(PlatformRegistration::class));
+        $job->assertNotReleased();
         $this->getJson($this->callbackUrl($member))->assertOk();
         Http::assertNothingSent();
         $this->assertDatabaseEmpty('platform_bindings');
@@ -201,9 +273,12 @@ class PlatformAutobindTest extends TestCase
     private function fakeLookup(): void
     {
         Http::fake(function () {
+            if ($this->invalidResponse) {
+                return Http::response(['unexpected' => true]);
+            }
             $rows = $this->accountFound ? [[
                 'id' => 4000000001, 'historicalPay' => 1_000, 'historicalValidBetting' => 2_000,
-                'currency' => 'BRL', 'historyWinsLoses' => -325,
+                'currency' => 'BRL', 'historyWinsLoses' => -325, 'registerTime' => now()->utc()->toISOString(),
             ]] : [];
 
             return Http::response(['result' => ['data' => ['json' => ['userList' => ['total' => count($rows), 'pageData' => $rows]]]]]);
