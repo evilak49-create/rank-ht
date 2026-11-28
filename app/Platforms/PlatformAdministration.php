@@ -287,7 +287,7 @@ class PlatformAdministration
             $platformId = $platform->id;
             $token = (string) Str::uuid();
             $platform->forceFill(['query_failures' => 1, 'query_retry_token' => $token]);
-            DB::afterCommit(fn () => RetryPlatformQuery::dispatch($platformId, $token)->delay(RetryPlatformQuery::DELAY_SECONDS));
+            DB::afterCommit(fn () => RetryPlatformQuery::dispatch($platformId, $token));
         }
     }
 

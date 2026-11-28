@@ -173,12 +173,15 @@ class PlatformIntegrationTest extends TestCase
         }
         Queue::assertPushed(RetryPlatformQuery::class, 1);
         $job = Queue::pushed(RetryPlatformQuery::class)->sole()->withFakeQueueInteractions();
+        $this->assertNull($job->delay);
+        $this->getJson('/api/v1/platforms')->assertOk()->assertJsonPath('data.0.id', $platform->id);
         for ($retry = 1; $retry <= 5; $retry++) {
-            $this->assertSame('available', $platform->refresh()->status());
+            $this->getJson("/api/v1/platforms/{$platform->id}")->assertOk();
             $job->handle($service);
         }
         $this->assertSame(6, $platform->refresh()->query_failures);
         $this->assertSame('authentication', $platform->query_health_reason);
+        $this->getJson('/api/v1/platforms')->assertOk()->assertJsonCount(0, 'data');
         $this->getJson("/api/v1/platforms/{$platform->id}")->assertNotFound();
         $this->fakeUpstream();
         $this->assertSame('passed', $service->testQuery($platform, $operator));
