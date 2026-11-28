@@ -2,6 +2,7 @@
 
 namespace App\Platforms;
 
+use App\Jobs\RetryPlatformQuery;
 use App\Models\Platform;
 use App\Models\PlatformFundTask;
 use App\Models\User;
@@ -10,12 +11,15 @@ use Closure;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use SensitiveParameter;
 
 class PlatformAdministration
 {
+    private const QUERY_RETRIES = 5;
+
     public const PERMISSIONS = [
         'platforms.view', 'platforms.edit', 'platforms.configure-query',
         'platforms.test-query', 'platforms.change-status',
@@ -134,7 +138,7 @@ class PlatformAdministration
                 return;
             }
 
-            $current->forceFill(['manually_disabled' => $disabled])->save();
+            $current->forceFill(['manually_disabled' => $disabled, 'query_retry_token' => null])->save();
             if ($disabled) {
                 PlatformFundTask::pauseForPlatform($current->id);
             }
@@ -152,7 +156,7 @@ class PlatformAdministration
             }
 
             $current->forceFill([
-                'archived_at' => now(), 'manually_disabled' => true, 'featured_position' => null,
+                'archived_at' => now(), 'manually_disabled' => true, 'featured_position' => null, 'query_retry_token' => null,
             ])->save();
             PlatformFundTask::pauseForPlatform($current->id);
             $this->audit($current, $operator, 'deleted');
@@ -163,13 +167,62 @@ class PlatformAdministration
     {
         DB::transaction(function () use ($snapshot, $result): void {
             $current = Platform::query()->lockForUpdate()->findOrFail($snapshot->id);
-            if ($current->network !== $snapshot->network || $current->active_query_revision !== $snapshot->active_query_revision || $current->query_unhealthy_at !== null) {
+            if ($current->network !== $snapshot->network || $current->active_query_revision !== $snapshot->active_query_revision || $current->status() !== 'available') {
                 return;
             }
 
             $this->updateHealth($current, $result);
             $current->save();
         }, 3);
+    }
+
+    public function retryQueryHealth(int $platformId, string $token): bool
+    {
+        $snapshot = Platform::query()->available()->where('query_retry_token', $token)->find($platformId);
+        if ($snapshot === null) {
+            return false;
+        }
+
+        try {
+            $account = $snapshot->network->queryDriver()->lookupTestAccount($snapshot->active_query);
+            $result = $account === null ? 'not_found' : 'passed';
+        } catch (PlatformQueryFailure $failure) {
+            $result = $failure->kind;
+        }
+
+        return DB::transaction(function () use ($snapshot, $token, $result): bool {
+            $current = Platform::query()->available()->where('query_retry_token', $token)->lockForUpdate()->find($snapshot->id);
+            if ($current === null || $current->active_query_revision !== $snapshot->active_query_revision
+                || $current->network !== $snapshot->network || $current->query_failures !== $snapshot->query_failures) {
+                return false;
+            }
+            if ($this->isReachable($result)) {
+                $this->updateHealth($current, $result);
+                $current->save();
+
+                return false;
+            }
+
+            $count = $current->query_failures + 1;
+            $current->forceFill(['query_failures' => $count]);
+            if ($count === 1 + self::QUERY_RETRIES) {
+                $current->forceFill([
+                    'query_unhealthy_at' => now(),
+                    'query_health_reason' => $result,
+                    'query_retry_token' => null,
+                ]);
+                PlatformFundTask::pauseForPlatform($current->id);
+            }
+            $current->save();
+
+            return $current->query_retry_token !== null;
+        }, 3);
+    }
+
+    public function cancelQueryRetry(int $platformId, string $token): void
+    {
+        Platform::query()->whereKey($platformId)->where('query_retry_token', $token)
+            ->update(['query_retry_token' => null, 'query_failures' => 0]);
     }
 
     private function saveProfile(Platform $platform, array $data, User $operator, #[SensitiveParameter] ?array $draft = null): Platform
@@ -221,8 +274,8 @@ class PlatformAdministration
 
     private function updateHealth(Platform $platform, string $result, bool $recover = false): void
     {
-        if (in_array($result, ['passed', 'not_found', 'ambiguous'], true)) {
-            $platform->forceFill(['query_failures' => 0]);
+        if ($this->isReachable($result)) {
+            $platform->forceFill(['query_failures' => 0, 'query_retry_token' => null]);
             if ($recover) {
                 $platform->forceFill(['query_unhealthy_at' => null, 'query_health_reason' => null]);
             }
@@ -230,15 +283,17 @@ class PlatformAdministration
             return;
         }
 
-        $count = in_array($result, ['transient', 'public_endpoint'], true) ? min(3, $platform->query_failures + 1) : 3;
-        $platform->forceFill(['query_failures' => $count]);
-        if ($count === 3) {
-            $platform->forceFill([
-                'query_unhealthy_at' => $platform->query_unhealthy_at ?? now(),
-                'query_health_reason' => $result,
-            ]);
-            PlatformFundTask::pauseForPlatform($platform->id);
+        if ($platform->status() === 'available' && $platform->query_retry_token === null) {
+            $platformId = $platform->id;
+            $token = (string) Str::uuid();
+            $platform->forceFill(['query_failures' => 1, 'query_retry_token' => $token]);
+            DB::afterCommit(fn () => RetryPlatformQuery::dispatch($platformId, $token)->delay(RetryPlatformQuery::DELAY_SECONDS));
         }
+    }
+
+    private function isReachable(string $result): bool
+    {
+        return in_array($result, ['passed', 'not_found', 'ambiguous'], true);
     }
 
     private function audit(Platform $platform, User $operator, string $action, ?int $revision = null, ?string $result = null): void

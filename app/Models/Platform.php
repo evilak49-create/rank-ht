@@ -15,7 +15,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'guarantee_amount_brl', 'max_rebate_percent',
     'minimum_deposit_brl', 'minimum_withdrawal_brl', 'withdrawal_time', 'support_url',
 ])]
-#[Hidden(['draft_query', 'active_query'])]
+#[Hidden(['draft_query', 'active_query', 'query_retry_token'])]
 class Platform extends Model
 {
     public const DEFAULT_RATING = 5;

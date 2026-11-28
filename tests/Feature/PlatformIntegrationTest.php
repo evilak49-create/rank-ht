@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Filament\Resources\PlatformResource\Pages\ListPlatforms;
+use App\Jobs\RetryPlatformQuery;
 use App\Models\AdminRole;
 use App\Models\Member;
 use App\Models\Platform;
@@ -18,6 +19,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -29,6 +31,7 @@ class PlatformIntegrationTest extends TestCase
     {
         [$platform, $operator] = $this->draft();
         $this->actingAs($operator, 'web');
+        Queue::fake();
         $success = json_encode($this->accountResponse() + ['diagnostic' => str_repeat('trace', 5000)], JSON_THROW_ON_ERROR);
         $failure = str_repeat('upstream error ', 3500);
         Http::fake(['*' => Http::sequence()->push($success)->push($failure, 403)->push('', 502)]);
@@ -154,7 +157,7 @@ class PlatformIntegrationTest extends TestCase
         $this->getJson('/api/v1/platform-bindings')->assertOk()->assertJsonPath('total', 20);
     }
 
-    public function test_three_transient_query_failures_hide_the_platform_until_a_manual_retest(): void
+    public function test_platform_remains_available_until_all_five_automatic_retries_fail(): void
     {
         [$platform, $operator] = $this->draft();
         $this->fakeUpstream();
@@ -163,14 +166,51 @@ class PlatformIntegrationTest extends TestCase
         $member = Member::create(['phone' => '11912345678', 'password' => 'member-password', 'phone_verified_at' => now()]);
         $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
 
-        $this->fakeFailure(503);
+        Queue::fake();
+        $this->fakeFailure(401);
         for ($request = 0; $request < 3; $request++) {
             $this->postJson("/api/v1/platforms/{$platform->id}/binding", ['phone' => $member->phone])->assertServiceUnavailable();
         }
+        Queue::assertPushed(RetryPlatformQuery::class, 1);
+        $job = Queue::pushed(RetryPlatformQuery::class)->sole()->withFakeQueueInteractions();
+        for ($retry = 1; $retry <= 5; $retry++) {
+            $this->assertSame('available', $platform->refresh()->status());
+            $job->handle($service);
+        }
+        $this->assertSame(6, $platform->refresh()->query_failures);
+        $this->assertSame('authentication', $platform->query_health_reason);
         $this->getJson("/api/v1/platforms/{$platform->id}")->assertNotFound();
         $this->fakeUpstream();
         $this->assertSame('passed', $service->testQuery($platform, $operator));
         $this->getJson("/api/v1/platforms/{$platform->id}")->assertOk();
+    }
+
+    public function test_a_successful_retry_keeps_the_platform_available_and_ends_the_check(): void
+    {
+        [$platform, $operator] = $this->draft();
+        $this->fakeUpstream();
+        $service = app(PlatformAdministration::class);
+        $service->testQuery($platform, $operator);
+        $platform->refresh();
+        Queue::fake();
+
+        $this->fakeFailure(503);
+        $this->assertSame('transient', $service->testQuery($platform, $operator));
+        $job = Queue::pushed(RetryPlatformQuery::class)->sole()->withFakeQueueInteractions();
+        $job->handle($service);
+        $job->assertReleased(15);
+
+        $this->fakeUpstream();
+        $job = $job->withFakeQueueInteractions();
+        $job->handle($service);
+        $job->assertNotReleased();
+        $this->assertSame('available', $platform->refresh()->status());
+        $this->assertSame(0, $platform->query_failures);
+        $this->assertNull($platform->query_retry_token);
+
+        $this->fakeFailure(401);
+        $job->handle($service);
+        Http::assertNothingSent();
     }
 
     public function test_an_alternate_phone_uses_a_single_use_binding_code_without_changing_the_login_phone(): void
