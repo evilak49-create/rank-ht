@@ -88,6 +88,24 @@ class RedPacketRoundResource extends Resource
             ->successNotificationTitle('已保存提现门槛');
     }
 
+    public static function dailyRangeAction(): Action
+    {
+        return Action::make('configure_daily_range')->label('设置每日免费红包')
+            ->authorize(fn (): bool => self::allowed('red-packets.manage'))
+            ->fillForm(function (): array {
+                $rule = RedPacketRule::query()->latest('id')->firstOrFail();
+
+                return ['minimum' => PointRules::display($rule->daily_min_cents, 2), 'maximum' => PointRules::display($rule->daily_max_cents, 2)];
+            })
+            ->schema([
+                TextInput::make('minimum')->label('最低金额')->inputMode('decimal')->suffix('BRL')->required(),
+                TextInput::make('maximum')->label('最高金额')->inputMode('decimal')->suffix('BRL')->required(),
+            ])
+            ->action(fn (Action $action, array $data) => ActionForm::submit($action,
+                fn () => app(RedPackets::class)->saveDailyRange($data, Filament::auth()->user())))
+            ->successNotificationTitle('已保存每日免费红包金额');
+    }
+
     public static function getPages(): array
     {
         return ['index' => ListRedPacketRounds::route('/')];

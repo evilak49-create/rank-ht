@@ -6,6 +6,7 @@ use App\Models\Member;
 use App\Models\RedPacketInvite;
 use App\Models\RedPacketRound;
 use App\Models\RedPacketRule;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -21,39 +22,32 @@ class InvitationRewards
                 throw ValidationException::withMessages(['invite_code' => '邀请链接无效。']);
             }
 
-            $invite = RedPacketInvite::query()->firstOrCreate(['invitee_id' => $invitee->id], ['inviter_id' => $inviter->id]);
-            if ((int) $invite->inviter_id !== $inviter->id || $invite->settled_at !== null) {
-                return;
-            }
-
-            $round = RedPacketRound::query()->where('member_id', $inviter->id)->whereNull('closed_at')->lockForUpdate()->first();
-            if ($round !== null && $round->balance_cents < $round->threshold_cents) {
-                $this->settlePending($round);
-            }
+            RedPacketInvite::query()->firstOrCreate(['invitee_id' => $invitee->id], ['inviter_id' => $inviter->id]);
         }, 3);
     }
 
-    // The caller locks the inviter and the active round in that order.
-    public function settlePending(RedPacketRound $lockedRound): void
+    public function pending(Member $member): Builder
     {
-        $rule = RedPacketRule::query()->latest('id')->firstOrFail();
-        $ratios = $rule->ratios();
-        $pending = RedPacketInvite::query()->where('inviter_id', $lockedRound->member_id)
-            ->whereNull('settled_at')->lockForUpdate()->lazyById(50);
-        foreach ($pending as $invite) {
-            $remaining = $lockedRound->threshold_cents - $lockedRound->balance_cents;
-            if ($remaining <= 0) {
-                break;
-            }
+        return RedPacketInvite::query()->where('inviter_id', $member->id)->whereNull('settled_at');
+    }
 
-            $bps = $remaining < 10 ? null : random_int($ratios['invite_min'], $ratios['invite_max']);
-            $reward = $bps === null ? $remaining : max(1, intdiv($remaining * $bps, 10000));
-            $lockedRound->forceFill(['balance_cents' => $lockedRound->balance_cents + $reward])->save();
-            $invite->forceFill(['red_packet_round_id' => $lockedRound->id, 'reward_cents' => $reward, 'settled_at' => now()])->save();
-            $this->ledger->record($lockedRound, 'invite', $reward, inviteId: $invite->id, calculation: [
-                'remaining_before' => $remaining, 'method' => $bps === null ? 'tail' : 'percentage', 'bps' => $bps,
-                'ratio_rule_id' => $rule->id,
-            ]);
-        }
+    // The caller holds the member and active round locks.
+    public function claim(Member $member, RedPacketRound $round, RedPacketRule $rule): int
+    {
+        $invite = $this->pending($member)->oldest('id')->lockForUpdate()->first();
+        abort_if($invite === null, 409, '当前没有待拆邀请红包。');
+
+        $remaining = $round->threshold_cents - $round->balance_cents;
+        $ratios = $rule->ratios();
+        $bps = $remaining < 10 ? null : random_int($ratios['invite_min'], $ratios['invite_max']);
+        $reward = $bps === null ? $remaining : max(1, intdiv($remaining * $bps, 10000));
+        $round->forceFill(['balance_cents' => $round->balance_cents + $reward])->save();
+        $invite->forceFill(['red_packet_round_id' => $round->id, 'reward_cents' => $reward, 'settled_at' => now()])->save();
+        $this->ledger->record($round, 'invite', $reward, inviteId: $invite->id, calculation: [
+            'remaining_before' => $remaining, 'method' => $bps === null ? 'tail' : 'percentage', 'bps' => $bps,
+            'ratio_rule_id' => $rule->id,
+        ]);
+
+        return $reward;
     }
 }

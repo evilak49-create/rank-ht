@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Activities\RecordDateRange;
 use App\Models\RedPacketInvite;
 use App\Models\RedPacketRound;
+use App\RedPackets\RedPacketClaims;
 use App\RedPackets\RedPackets;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -12,7 +13,7 @@ use Illuminate\Support\Facades\DB;
 
 class RedPacketController extends Controller
 {
-    public function index(Request $request, RedPackets $packets): JsonResponse
+    public function index(Request $request, RedPackets $packets, RedPacketClaims $claims): JsonResponse
     {
         $member = $request->user();
         $code = $packets->inviteCode($member);
@@ -21,6 +22,7 @@ class RedPacketController extends Controller
         return response()->json(['data' => [
             'invite_code' => $code, 'invite_url' => '/?invite_code='.$code.'#register/invite',
             'round' => $round === null ? null : $this->round($round),
+            'claims' => $claims->status($member),
             'page_copy' => $packets->pageCopy(),
         ]])->header('Cache-Control', 'private, no-store');
     }
@@ -39,6 +41,17 @@ class RedPacketController extends Controller
         $data = $request->validate(['request_id' => ['required', 'uuid']]);
 
         return response()->json(['data' => $this->round($packets->open($request->user(), $data['request_id']))]);
+    }
+
+    public function claim(Request $request, RedPacketClaims $claims, string $kind): JsonResponse
+    {
+        $data = $request->validate(['request_id' => ['required', 'uuid']]);
+        $member = $request->user();
+        [$round, $reward] = $claims->open($member, $kind, $data['request_id']);
+
+        return response()->json(['data' => [
+            'round' => $this->round($round), 'reward_cents' => $reward, 'claims' => $claims->status($member),
+        ]])->header('Cache-Control', 'private, no-store');
     }
 
     public function invites(Request $request): JsonResponse
@@ -69,7 +82,7 @@ class RedPacketController extends Controller
                 ->where('red_packet_round_id', $round->id)->whereNotNull('settled_at')
                 ->latest('settled_at')->latest('id')->value('reward_cents'), 'balance_cents' => $round->balance_cents,
             'frozen_cents' => $round->frozen_cents, 'available_cents' => $round->balance_cents - $round->frozen_cents,
-            'remaining_cents' => $round->closed_at === null ? $round->threshold_cents - $round->balance_cents : 0,
+            'remaining_cents' => $round->closed_at === null ? max(0, $round->threshold_cents - $round->balance_cents) : 0,
             'closed_at' => $round->closed_at,
         ];
     }

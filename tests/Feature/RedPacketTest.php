@@ -32,6 +32,32 @@ class RedPacketTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_daily_reward_uses_the_configured_range_and_business_day(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-11-29 02:59:50 UTC'));
+        $operator = $this->operator(['red-packets.manage']);
+        app(RedPackets::class)->saveDailyRange(['minimum' => '0.19', 'maximum' => '0.19'], $operator);
+        $member = Member::create(['phone' => '11900000992', 'password' => 'member-password'])->refresh();
+        $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
+        $base = app(RedPackets::class)->open($member, (string) Str::uuid())->balance_cents;
+        $first = ['request_id' => (string) Str::uuid()];
+
+        $this->getJson('/api/v1/red-packets')->assertOk()->assertJsonPath('data.claims.daily.reward_cents', null);
+        $this->postJson('/api/v1/red-packets/claim/daily', $first)->assertOk()
+            ->assertJsonPath('data.reward_cents', 19)->assertJsonPath('data.round.balance_cents', $base + 19);
+        $this->postJson('/api/v1/red-packets/claim/daily', $first)->assertOk()->assertJsonPath('data.reward_cents', 19);
+        $this->postJson('/api/v1/red-packets/claim/daily', ['request_id' => (string) Str::uuid()])->assertConflict();
+        $this->travel(20)->seconds();
+        $this->postJson('/api/v1/red-packets/claim/daily', $first)->assertOk()
+            ->assertJsonPath('data.round.balance_cents', $base + 19);
+        $this->postJson('/api/v1/red-packets/claim/daily', ['request_id' => (string) Str::uuid()])->assertOk()
+            ->assertJsonPath('data.round.balance_cents', $base + 38);
+        DB::table('red_packet_rounds')->where('member_id', $member->id)->update(['closed_at' => now()]);
+        $this->postJson('/api/v1/red-packets/open', ['request_id' => (string) Str::uuid()])->assertOk();
+        $this->postJson('/api/v1/red-packets/claim/daily', ['request_id' => (string) Str::uuid()])->assertConflict();
+        $this->assertSame(2, DB::table('red_packet_entries')->where('kind', 'daily')->count());
+    }
+
     public function test_red_packets_freeze_once_and_an_arrival_closes_the_original_round(): void
     {
         config(['services.pix.driver' => 'simulator']);
@@ -61,6 +87,16 @@ class RedPacketTest extends TestCase
         for ($index = 0; $index < 12; $index++) {
             $invitee = Member::create(['phone' => (string) (11912345000 + $index), 'password' => 'member-password']);
             app(InvitationRewards::class)->register($invitee, $inviteCode);
+        }
+        $this->getJson('/api/v1/red-packets')->assertOk()->assertJsonPath('data.claims.pending_invites', 12)
+            ->assertJsonPath('data.round.balance_cents', $round['initial_cents']);
+        for ($index = 0; $index < 12; $index++) {
+            $claim = ['request_id' => (string) Str::uuid()];
+            $response = $this->postJson('/api/v1/red-packets/claim/invite', $claim)->assertOk();
+            $this->postJson('/api/v1/red-packets/claim/invite', $claim)->assertExactJson($response->json());
+            if ($response->json('data.round.remaining_cents') === 0) {
+                break;
+            }
         }
         $pending = DB::table('red_packet_invites')->whereNull('settled_at')->oldest('id')->first();
         $this->assertNotNull($pending);
@@ -95,6 +131,8 @@ class RedPacketTest extends TestCase
         $this->postJson('/api/v1/red-packets/open', $open)->assertOk()->assertJsonPath('data.id', $round['id']);
         $nextRound = $this->postJson('/api/v1/red-packets/open', ['request_id' => (string) Str::uuid()])->assertOk()->json('data.id');
         $this->assertDatabaseCount('red_packet_rounds', 2);
+        $this->assertDatabaseHas('red_packet_invites', ['id' => $pending->id, 'red_packet_round_id' => null]);
+        $this->postJson('/api/v1/red-packets/claim/invite', ['request_id' => (string) Str::uuid()])->assertOk();
         $this->assertDatabaseHas('red_packet_invites', ['id' => $pending->id, 'red_packet_round_id' => $nextRound]);
         $this->getJson('/api/v1/red-packets')->assertOk()->assertJsonPath('data.invite_code', $inviteCode);
     }
@@ -192,10 +230,16 @@ class RedPacketTest extends TestCase
         $reject = TestAction::make('reject')->table($order);
         Livewire::test(ListPixWithdrawals::class)->assertActionHidden($reject);
         Livewire::test(ListRedPacketRounds::class)->assertActionHidden('configure_threshold');
+        Livewire::test(ListRedPacketRounds::class)->assertActionHidden('configure_daily_range');
         $operator->roles()->attach(AdminRole::create(['name' => '审批管理', 'permissions' => ['pix.review', 'red-packets.manage']]));
         $this->get('/admin/pix-withdrawals')->assertOk()->assertSee('52998224725')
             ->assertSee('审核订单')->assertSee('处理记录')->assertDontSee('查看完整 CPF');
+        Livewire::test(ListRedPacketRounds::class)->callAction('configure_daily_range', ['minimum' => '0.28', 'maximum' => '0.12'])
+            ->assertHasActionErrors(['maximum']);
+        Livewire::test(ListRedPacketRounds::class)->callAction('configure_daily_range', ['minimum' => '0.12', 'maximum' => '0.28'])
+            ->assertHasNoActionErrors();
         Livewire::test(ListRedPacketRounds::class)->callAction('configure_threshold', ['threshold' => '125.50'])->assertHasNoActionErrors();
+        $this->assertDatabaseHas('red_packet_rules', ['threshold_cents' => 12550, 'daily_min_cents' => 12, 'daily_max_cents' => 28]);
         $this->assertDatabaseHas('red_packet_rounds', ['id' => $order->red_packet_round_id, 'threshold_cents' => 10000]);
         $new = Member::create(['phone' => '11900000555', 'password' => 'member-password']);
         $this->assertSame(12550, app(RedPackets::class)->open($new->refresh(), (string) Str::uuid())->threshold_cents);
@@ -248,11 +292,16 @@ class RedPacketTest extends TestCase
         $memberId = $this->postJson('/api/v1/auth/register', $payload + ['invite_code' => $code])->assertCreated()->json('id');
         $invitee = Member::findOrFail($memberId);
         app(InvitationRewards::class)->register($invitee, $code);
+        $this->assertDatabaseHas('red_packet_invites', ['invitee_id' => $memberId, 'settled_at' => null]);
+        Auth::forgetGuards();
+        $this->actingAs($owner, 'member')->withSession(['member_session_version' => 0]);
+        $this->postJson('/api/v1/red-packets/claim/invite', ['request_id' => (string) Str::uuid()])->assertOk();
         $first = (int) DB::table('red_packet_invites')->where('invitee_id', $memberId)->value('reward_cents');
         $this->assertGreaterThanOrEqual(5, $first);
         $this->assertLessThanOrEqual(7, $first);
         $next = Member::create(['phone' => '11900000666', 'password' => 'member-password']);
         app(InvitationRewards::class)->register($next, $code);
+        $this->postJson('/api/v1/red-packets/claim/invite', ['request_id' => (string) Str::uuid()])->assertOk();
         $this->assertDatabaseHas('red_packet_invites', ['invitee_id' => $next->id, 'reward_cents' => 10 - $first]);
         $this->assertSame(10000, $round->refresh()->balance_cents);
         $this->assertDatabaseCount('red_packet_invites', 2);

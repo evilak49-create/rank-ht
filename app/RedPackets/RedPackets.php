@@ -23,12 +23,12 @@ class RedPackets
         'balance_title' => '累计红包',
         'invite_label' => '邀请好友',
         'rules_title' => '活动规则',
-        'rules_html' => '<p>拆开红包后可获得本轮提现目标金额的一部分作为初始奖励。好友通过邀请链接注册后，每次按剩余差额和当前活动比例发放奖励。差额低于 R$ 0,10 时，下次有效邀请可补齐。</p>'
-            .'<p>邀请链接可跨轮次使用。达到本轮目标后产生的有效邀请，将在下一轮结算。达标后可通过 Pix 提现。</p>',
+        'rules_html' => '<p>拆开红包后可获得本轮提现目标金额的一部分作为初始奖励。每天可拆一次免费红包。每位好友通过邀请链接注册后获得一个待拆红包，拆开时按照剩余差额和当前活动比例发放奖励。差额低于 R$ 0,10 时，拆开邀请红包可补齐。</p>'
+            .'<p>邀请链接可跨轮次使用。达到本轮目标后，待拆邀请红包保留到下一轮。达标后可通过 Pix 提现。</p>',
     ];
 
 
-    public function __construct(private readonly InvitationRewards $invitations, private readonly RedPacketLedger $ledger) {}
+    public function __construct(private readonly RedPacketLedger $ledger) {}
 
     public function open(Member $member, string $request): RedPacketRound
     {
@@ -52,7 +52,6 @@ class RedPackets
                     'initial_bps' => $bps, 'initial_cents' => $initial, 'balance_cents' => $initial, 'frozen_cents' => 0,
                 ]);
                 $this->ledger->record($round, 'initial', $initial, calculation: ['bps' => $bps, 'threshold_cents' => $rules->threshold_cents]);
-                $this->invitations->settlePending($round);
             }
             DB::table('red_packet_open_requests')->insert([
                 'member_id' => $owner->id, 'request_id' => $request, 'red_packet_round_id' => $round->id,
@@ -120,6 +119,20 @@ class RedPackets
         return $this->version(['ratio_bps' => $ratios], $operator);
     }
 
+    public function saveDailyRange(array $input, User $operator): RedPacketRule
+    {
+        abort_unless($operator->hasPermission('red-packets.manage'), 403);
+        $amount = ['required', 'regex:/\A\d{1,6}(?:\.\d{1,2})?\z/', 'numeric', 'min:0.01'];
+        $values = Validator::make($input, ['minimum' => $amount, 'maximum' => $amount])->validate();
+        $minimum = (int) round((float) $values['minimum'] * 100);
+        $maximum = (int) round((float) $values['maximum'] * 100);
+        if ($maximum < $minimum) {
+            throw ValidationException::withMessages(['maximum' => '最高金额不能低于最低金额。']);
+        }
+
+        return $this->version(['daily_min_cents' => $minimum, 'daily_max_cents' => $maximum], $operator);
+    }
+
     public function pageCopy(): array
     {
         $active = RedPacketRule::query()->latest('id')->firstOrFail();
@@ -167,7 +180,8 @@ class RedPackets
             RedPacketRule::query()->oldest('id')->lockForUpdate()->firstOrFail();
             $active = RedPacketRule::query()->latest('id')->lockForUpdate()->firstOrFail();
 
-            return RedPacketRule::create($changes + ['user_id' => $operator->id] + $active->only(['threshold_cents', 'page_copy', 'ratio_bps']));
+            return RedPacketRule::create($changes + ['user_id' => $operator->id]
+                + $active->only(['threshold_cents', 'page_copy', 'ratio_bps', 'daily_min_cents', 'daily_max_cents']));
         }, 3);
     }
 

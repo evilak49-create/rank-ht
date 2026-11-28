@@ -79,6 +79,8 @@ Route::prefix('api/v1')->middleware(PreventClientApiCaching::class)->group(funct
         Route::get('red-packets/summary', [RedPacketController::class, 'summary']);
         Route::get('red-packets/invites', [RedPacketController::class, 'invites']);
         Route::post('red-packets/open', [RedPacketController::class, 'open'])->middleware('throttle:20,1');
+        Route::post('red-packets/claim/{kind}', [RedPacketController::class, 'claim'])
+            ->whereIn('kind', ['daily', 'invite'])->middleware('throttle:30,1,red-packet-claim');
         Route::get('pix-account', [PixController::class, 'account']);
         Route::put('pix-account', [PixController::class, 'saveAccount'])->middleware('throttle:10,1');
         Route::get('pix-withdrawals', [PixController::class, 'index']);

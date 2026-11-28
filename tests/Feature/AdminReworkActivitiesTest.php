@@ -30,6 +30,9 @@ class AdminReworkActivitiesTest extends TestCase
         $packets->saveRatios(['initial_min' => '80', 'initial_max' => '80', 'invite_min' => '60', 'invite_max' => '60'], $operator);
         app(InvitationRewards::class)->register($invitee, $packets->inviteCode($inviter));
         $this->assertSame(10000, $round->refresh()->threshold_cents);
+        $this->assertSame(9000, $round->balance_cents);
+        $this->actingAs($inviter, 'member')->withSession(['member_session_version' => 0]);
+        $this->postJson('/api/v1/red-packets/claim/invite', ['request_id' => (string) Str::uuid()])->assertOk();
         $this->assertDatabaseHas('red_packet_invites', ['red_packet_round_id' => $round->id, 'reward_cents' => 600]);
     }
 }
