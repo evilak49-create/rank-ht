@@ -105,7 +105,7 @@ class PlatformRechargeHistoryTest extends TestCase
             'site_code' => '0025', 'api_key' => 'fixture', 'secret_key' => $secret,
         ]);
         $row = [
-            'account' => $binding->query_phone, 'username' => 4000000001, 'orderNo' => 'deposit-1', 'orderStatus' => 4, 'amount' => '56.78',
+            'account' => 'wg-login-name', 'username' => 4000000001, 'orderNo' => 'deposit-1', 'orderStatus' => 4, 'amount' => '56.78',
             'payCurrency' => 'BRL', 'notifyTime' => now()->subDay()->getTimestampMs(),
         ];
         $body = fn (array $list) => Http::response([
@@ -129,8 +129,8 @@ class PlatformRechargeHistoryTest extends TestCase
             $plain = openssl_decrypt(base64_decode($request['reqData'], true), 'aes-128-ecb', $secret, OPENSSL_RAW_DATA);
             $data = json_decode($plain, true, flags: JSON_THROW_ON_ERROR);
 
-            return $data['siteCode'] === '0025' && $data['condition']['account'] === $binding->query_phone
-                && ! array_key_exists('userIds', $data['condition'])
+            return $data['siteCode'] === '0025' && $data['condition']['userIds'] === $binding->platform_account_id
+                && ! array_key_exists('account', $data['condition'])
                 && $data['condition']['endSuccessTime'] === now()->timestamp
                 && $data['condition']['payOrderType'] === 2 && $data['current'] === 2;
         });

@@ -237,7 +237,7 @@ class WgPlatformQuery implements PlatformQueryDriver
         for ($from = $start; $from->lte($until); $from = $end->addSecond()) {
             $end = $from->addDays(29)->min($until);
             for ($page = 1; ; $page++) {
-                $result = $this->queryRecharges($config, ['userIds' => $account->id], null, $account->id, $from, $end, $page);
+                $result = $this->queryRecharges($config, $account->id, $from, $end, $page);
                 foreach ($result->records as $record) {
                     if (isset($seen[$record['external_id']]) || $record['recharged_at']->lt($from)
                         || $record['recharged_at']->timestamp > $end->timestamp) {
@@ -272,13 +272,11 @@ class WgPlatformQuery implements PlatformQueryDriver
         CarbonImmutable $end,
         int $page,
     ): PlatformRechargePage {
-        return $this->queryRecharges($config, ['account' => $boundAccount], $boundAccount, $providerUserId, $start, $end, $page);
+        return $this->queryRecharges($config, $providerUserId, $start, $end, $page);
     }
 
     private function queryRecharges(
         #[SensitiveParameter] array $config,
-        array $filter,
-        ?string $boundAccount,
         string $providerUserId,
         CarbonImmutable $start,
         CarbonImmutable $end,
@@ -286,7 +284,7 @@ class WgPlatformQuery implements PlatformQueryDriver
     ): PlatformRechargePage {
         $data = $this->signedRequest($config, self::RECHARGE_PATH, [
             'condition' => [
-                ...$filter, 'startSuccessTime' => $start->timestamp, 'endSuccessTime' => $end->timestamp,
+                'userIds' => $providerUserId, 'startSuccessTime' => $start->timestamp, 'endSuccessTime' => $end->timestamp,
                 'payOrderType' => 2,
             ],
             'current' => $page, 'size' => PlatformRechargePage::SIZE,
@@ -295,12 +293,9 @@ class WgPlatformQuery implements PlatformQueryDriver
             throw new PlatformQueryFailure('schema');
         }
 
-        return PlatformRechargePage::fromProvider($data['list'] ?? null, $data['total'] ?? null, function (array $row) use ($boundAccount, $providerUserId): ?array {
-            $account = $row['account'] ?? null;
+        return PlatformRechargePage::fromProvider($data['list'] ?? null, $data['total'] ?? null, function (array $row) use ($providerUserId): ?array {
             $userId = $row['userId'] ?? $row['username'] ?? null;
-            if (($userId === null && ($account === null || $boundAccount === null))
-                || ($boundAccount !== null && $account !== null && $account !== $boundAccount)
-                || ($userId !== null && ((! is_string($userId) && ! is_int($userId)) || (string) $userId !== $providerUserId))) {
+            if ((! is_string($userId) && ! is_int($userId)) || (string) $userId !== $providerUserId) {
                 throw new PlatformQueryFailure('schema');
             }
             if (! in_array($row['orderStatus'] ?? null, [2, '2', 4, '4'], true)) {
