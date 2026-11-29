@@ -9,8 +9,10 @@ use App\Models\Platform;
 use App\Models\PlatformBinding;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class PlatformRecharges
 {
@@ -22,8 +24,6 @@ class PlatformRecharges
     {
         $binding = PlatformBinding::query()->whereBelongsTo($member)->findOrFail($bindingId);
         $platform = $this->queryablePlatforms($allowUnhealthy)->findOrFail($binding->platform_id);
-        $configuration = $platform->active_query;
-        abort_unless(is_array($configuration), 503, '暂时无法获取充值记录，请稍后重试。');
         [$defaultStart, $now] = $this->recentPeriod();
         // The upstream end timestamp is inclusive and its finest precision is milliseconds.
         $selectedEnd = $dates?->until()?->subMillisecond();
@@ -34,6 +34,56 @@ class PlatformRecharges
             return ['data' => [], 'current_page' => $page, 'last_page' => 1, 'has_more' => false];
         }
 
+        return $this->loadPage($member, $binding, $platform, $start, $end, $page, $allowUnhealthy);
+    }
+
+    public function hasConfirmedDeposit(Member $member, CarbonImmutable $start, CarbonImmutable $end): bool
+    {
+        $stored = DB::table('platform_recharges as recharge')
+            ->join('platform_bindings as binding', 'binding.id', '=', 'recharge.platform_binding_id')
+            ->join('platforms as platform', 'platform.id', '=', 'binding.platform_id')
+            ->where('binding.member_id', $member->id)->whereNull('platform.archived_at')
+            ->whereColumn('recharge.network', 'platform.network')
+            ->where('recharge.amount_cents', '>', 0)->whereBetween('recharge.recharged_at', [$start, $end])->exists();
+        if ($stored) {
+            return true;
+        }
+
+        $unavailable = false;
+        $bindings = PlatformBinding::query()->whereBelongsTo($member)
+            ->whereHas('platform', fn (Builder $platform) => $platform->available())->with('platform')->get();
+        foreach ($bindings as $binding) {
+            try {
+                for ($page = 1; ; $page++) {
+                    $result = $this->loadPage($member, $binding, $binding->platform, $start, $end, $page, false);
+                    if ($result['data'] !== []) {
+                        return true;
+                    }
+                    if (! $result['has_more']) {
+                        break;
+                    }
+                }
+            } catch (ModelNotFoundException) {
+                $unavailable = true;
+            } catch (HttpExceptionInterface $exception) {
+                if (! in_array($exception->getStatusCode(), [409, 503], true)) {
+                    throw $exception;
+                }
+                $unavailable = true;
+            }
+        }
+
+        abort_if($unavailable, 503, '暂时无法核实今日充值，请稍后再试。');
+
+        return false;
+    }
+
+    private function loadPage(
+        Member $member, PlatformBinding $binding, Platform $platform,
+        CarbonImmutable $start, CarbonImmutable $end, int $page, bool $allowUnhealthy,
+    ): array {
+        $configuration = $platform->active_query;
+        abort_unless(is_array($configuration), 503, '暂时无法获取充值记录，请稍后重试。');
         try {
             $result = $platform->network->queryDriver()->rechargePage(
                 $configuration, $binding->query_phone, $binding->platform_account_id, $start, $end, $page,
