@@ -106,6 +106,25 @@ class ExternalPixChannel
         return $this->result($order, $data) ?? new PixResult('unknown');
     }
 
+    public function u2cOrderIsMissing(PixWithdrawal $order): bool
+    {
+        $config = $order->payout_configuration;
+        $endpoint = 'https://'.self::PROVIDERS['u2cpay']['host'].self::PROVIDERS['u2cpay']['query'];
+        if (($config['driver'] ?? null) !== 'u2cpay' || $config['query'] !== $endpoint) {
+            return false;
+        }
+
+        $current = $order->payoutChannel?->configuration;
+        if (($current['driver'] ?? null) === 'u2cpay' && $current['merchant'] === $config['merchant']) {
+            $config['secret'] = $current['secret'];
+        }
+
+        $body = $this->response($config, 'query', $this->identifiers($order));
+
+        return ($body['success'] ?? null) === false && ($body['errorCode'] ?? null) === 'BIZ_ERROR'
+            && ($body['subErrorCode'] ?? null) === 'MERCHANT_ORDER_NOT_EXISTS';
+    }
+
     public function balance(#[SensitiveParameter] array $config): ?int
     {
         if ($config['driver'] === 'winwinpay') {
@@ -199,22 +218,30 @@ class ExternalPixChannel
 
     private function request(#[SensitiveParameter] array $config, string $operation, #[SensitiveParameter] array $data): array
     {
+        $body = $this->response($config, $operation, $data);
+
+        return ($body['success'] ?? null) === true && is_array($body['data'] ?? null) ? $body['data'] : [];
+    }
+
+    private function response(#[SensitiveParameter] array $config, string $operation, #[SensitiveParameter] array $data): array
+    {
         if (! self::validEndpoint($config['driver'], $config[$operation], $operation)) {
             return [];
         }
-        $response = Http::acceptJson()->asJson()->withoutRedirecting()->connectTimeout(5)->timeout(15)
-            ->post($config[$operation], $data + ['sign' => self::signature($data, $config['secret'])]);
+        $client = Http::acceptJson()->withoutRedirecting()->connectTimeout(5)->timeout(15);
+        $client = $config['driver'] === 'u2cpay' ? $client->asForm() : $client->asJson();
+        $response = $client->post($config[$operation], $data + ['sign' => self::signature($data, $config['secret'])]);
         $body = $response->json();
 
-        return $response->successful() && ($body['success'] ?? null) === true && is_array($body['data'] ?? null)
-            ? $body['data'] : [];
+        return $response->successful() && is_array($body) ? $body : [];
     }
 
     private function identifiers(PixWithdrawal $order): array
     {
         $config = $order->payout_configuration;
 
-        return [$this->merchantField($config['driver']) => $config['merchant'], 'merchantOrderNo' => $order->order_number];
+        return [$this->merchantField($config['driver']) => $config['merchant'],
+            'merchantOrderNo' => $config['merchant_order_no'] ?? $order->order_number];
     }
 
     private function merchantField(string $driver): string

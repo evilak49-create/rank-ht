@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Points\CashBalance;
 use Closure;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -28,6 +29,7 @@ class PixWithdrawals
         private readonly PixChannel $channel,
         private readonly CashBalance $cash,
         private readonly PixChannelBalances $balances,
+        private readonly ExternalPixChannel $external,
     ) {}
 
     public function submit(Member $member, string $request, ?int $amount = null): PixWithdrawal
@@ -146,11 +148,15 @@ class PixWithdrawals
                 default => throw ValidationException::withMessages(['channel' => '请选择可用的出款渠道。']),
             };
 
+            $payoutNumber = $configuration === null ? null : (string) Str::uuid();
+            if (($configuration['driver'] ?? null) === 'u2cpay') {
+                $configuration['merchant_order_no'] = $payoutNumber;
+            }
             $current->forceFill([
                 'status' => 'processing', 'reviewer_id' => $operator->id, 'reviewed_at' => now(),
                 'payout_channel_id' => $provider?->id, 'payout_channel_name' => $channelName,
                 'payout_configuration' => $configuration,
-                'payout_number' => $configuration === null ? null : (string) Str::uuid(),
+                'payout_number' => $payoutNumber,
             ])->save();
             if ($automated) {
                 $current->task()->create(['next_run_at' => now()]);
@@ -193,6 +199,47 @@ class PixWithdrawals
     {
         abort_unless($operator->hasPermission('pix.review'), 403);
         $this->closeWithoutPayout($order, $operator, 'cancelled');
+    }
+
+    public function cancelUnacceptedU2cPayout(PixWithdrawal $order, User $operator): void
+    {
+        abort_unless($operator->hasPermission('pix.review'), 403);
+        $order = $order->fresh(['task', 'payoutChannel']);
+        $unavailable = '该笔出款已变化，或已有可核对的渠道结果。请刷新后检查。';
+        if (! $order?->canCancelUnacceptedU2cPayout($order->task)) {
+            throw ValidationException::withMessages(['channel' => $unavailable]);
+        }
+        $startedAt = $order->task->send_started_at;
+        // Older recovery jobs could also record result_unknown after the send lease expired.
+        $sendReturned = DB::table('pix_events')->where('pix_withdrawal_id', $order->id)->where('event', 'result_unknown')
+            ->where('created_at', '>=', $startedAt)->where('created_at', '<', $startedAt->copy()->addMinutes(PixDelivery::SEND_LEASE_MINUTES))
+            ->exists();
+        if (! $sendReturned) {
+            throw ValidationException::withMessages(['channel' => '未确认原出款任务已经结束，暂不能取消。']);
+        }
+
+        try {
+            $missing = $this->external->u2cOrderIsMissing($order);
+        } catch (ConnectionException) {
+            $missing = false;
+        }
+        if (! $missing) {
+            throw ValidationException::withMessages(['channel' => 'U2Cpay 未确认原出款单不存在，暂不能取消。']);
+        }
+
+        $this->withLockedOrder($order, function (PixWithdrawal $current, ?RedPacketRound $round, Member $member, ?PixTask $task) use ($order, $operator, $unavailable): void {
+            if (! $current->canCancelUnacceptedU2cPayout($task) || $current->payout_number !== $order->payout_number
+                || $current->getRawOriginal('payout_configuration') !== $order->getRawOriginal('payout_configuration')) {
+                throw ValidationException::withMessages(['channel' => $unavailable]);
+            }
+
+            $this->event($current, 'u2cpay_attempt_cancelled', $operator, $current->payout_number);
+            $task->delete();
+            $current->forceFill([
+                'status' => 'pending', 'reviewer_id' => null, 'reviewed_at' => null, 'review_reason' => null,
+                'payout_channel_id' => null, 'payout_channel_name' => null, 'payout_configuration' => null, 'payout_number' => null,
+            ])->save();
+        });
     }
 
     private function closeWithoutPayout(PixWithdrawal $order, User $operator, string $status, ?string $reason = null): void
@@ -287,10 +334,11 @@ class PixWithdrawals
         $task?->forceFill(['next_run_at' => null, 'lease_key' => null, 'lease_until' => null])->save();
     }
 
-    public function event(PixWithdrawal $order, string $event, ?User $actor = null): void
+    public function event(PixWithdrawal $order, string $event, ?User $actor = null, ?string $payoutNumber = null): void
     {
         DB::table('pix_events')->insert([
-            'pix_withdrawal_id' => $order->id, 'user_id' => $actor?->id, 'event' => $event, 'created_at' => now(),
+            'pix_withdrawal_id' => $order->id, 'user_id' => $actor?->id, 'event' => $event,
+            'payout_number' => $payoutNumber, 'created_at' => now(),
         ]);
     }
 }

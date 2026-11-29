@@ -58,14 +58,14 @@ class PixPayoutResource extends Resource
                 ->formatStateUsing(fn (string $state): string => PixWithdrawalResource::STATUSES[$state] ?? $state),
             TextColumn::make('task.send_started_at')->label('发起出款时间')->dateTime()->placeholder('—'),
             TextColumn::make('callback_received_at')->label('最近有效回调时间')->dateTime()->placeholder('—'),
-            TextColumn::make('wait_minutes')->label('等待时长')->state(fn (PixWithdrawal $record): ?string =>
-                in_array($record->status, ['processing', 'unresolved'], true) ? $record->task?->send_started_at?->diffForHumans(['parts' => 2]) : null),
+            TextColumn::make('wait_minutes')->label('等待时长')->state(fn (PixWithdrawal $record): ?string => in_array($record->status, ['processing', 'unresolved'], true) ? $record->task?->send_started_at?->diffForHumans(['parts' => 2]) : null),
         ])->filters([
             SelectFilter::make('status')->label('结果')->options(array_diff_key(PixWithdrawalResource::STATUSES, ['pending' => true])),
             Filter::make('awaiting_result')->label('等待三方结果')->query(self::awaitingResult(...)),
         ])->recordActions([
             Action::make('withdrawal')->label('提现单')
                 ->url(fn (PixWithdrawal $record): string => PixWithdrawalResource::getUrl('index', ['search' => $record->order_number])),
+            PixWithdrawalResource::cancelUnacceptedPayoutAction(),
             Action::make('red_packet')->label('查看红包')
                 ->visible(fn (PixWithdrawal $record): bool => $record->red_packet_round_id !== null && RedPacketRoundResource::canViewAny())
                 ->url(fn (PixWithdrawal $record): string => RedPacketRoundResource::getUrl('index', ['search' => (string) $record->red_packet_round_id])),

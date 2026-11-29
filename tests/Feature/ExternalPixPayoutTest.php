@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Filament\Resources\PixPayoutChannelResource\Pages\ListPixPayoutChannels;
 use App\Filament\Resources\PixPayoutResource;
+use App\Filament\Resources\PixPayoutResource\Pages\ListPixPayouts;
 use App\Filament\Resources\PixWithdrawalResource\Pages\ListPixWithdrawals;
 use App\Models\AdminRole;
 use App\Models\Member;
@@ -49,7 +50,7 @@ class ExternalPixPayoutTest extends TestCase
         $this->assertStringNotContainsString('fixture-secret', (string) DB::table('pix_withdrawals')->value('payout_configuration'));
         $this->assertArrayNotHasKey('payout_configuration', $order->toArray());
 
-        $payload = [$merchantField => 'fixture-merchant', 'merchantOrderNo' => $order->order_number,
+        $payload = [$merchantField => 'fixture-merchant', 'merchantOrderNo' => $driver === 'u2cpay' ? $order->payout_number : $order->order_number,
             'orderNo' => 'provider-ref', 'status' => 'SUCCESS', 'currency' => 'BRL', 'amount' => 400];
         Http::fake([
             $config['create'] => Http::response(['success' => true, 'data' => $payload]),
@@ -58,7 +59,7 @@ class ExternalPixPayoutTest extends TestCase
         $delivery->process($order->task->id);
         $this->assertSame('processing', $order->refresh()->status);
         $this->assertSame('provider-ref', $order->channel_reference);
-        Http::assertSent(function (Request $request) use ($config, $accountField, $merchantField, $order): bool {
+        Http::assertSent(function (Request $request) use ($config, $accountField, $merchantField, $order, $payload, $driver): bool {
             if ($request->url() !== $config['create']) {
                 return false;
             }
@@ -66,8 +67,10 @@ class ExternalPixPayoutTest extends TestCase
             $signature = $sent['sign'];
             unset($sent['sign']);
 
-            return $sent[$accountField] === $order->cpf_snapshot && $sent[$merchantField] === 'fixture-merchant'
-                && $sent['accountType'] === 'PIX_CPF' && $sent['amount'] === 400
+            return $request->hasHeader('Content-Type', $driver === 'u2cpay' ? 'application/x-www-form-urlencoded' : 'application/json')
+                && $sent[$accountField] === $order->cpf_snapshot && $sent[$merchantField] === 'fixture-merchant'
+                && $sent['accountType'] === 'PIX_CPF' && (string) $sent['amount'] === '400'
+                && $sent['merchantOrderNo'] === $payload['merchantOrderNo']
                 && $sent['accountName'] === 'Nome De Teste'
                 && $signature === ExternalPixChannel::signature($sent, 'fixture-secret');
         });
@@ -84,6 +87,81 @@ class ExternalPixPayoutTest extends TestCase
             ->assertOk();
         $this->assertSame('paid', $order->refresh()->status);
         $this->assertNotNull($order->callback_received_at);
+        $this->assertSame(0, $order->member->held_balance_cents);
+    }
+
+    public function test_u2cpay_missing_legacy_attempt_can_be_cancelled_and_approved_again_without_a_second_hold(): void
+    {
+        [$order, $operator, $channel, $config] = $this->fixture('u2cpay');
+        Http::fake([$config['balance'] => Http::response(['success' => true, 'data' => [['currency' => 'BRL', 'balance' => 400]]])]);
+        $withdrawals = app(PixWithdrawals::class);
+        $delivery = app(PixDelivery::class);
+        $withdrawals->approve($order, $operator, 'provider:'.$channel->id);
+        $order->refresh();
+        $snapshot = $order->payout_configuration;
+        unset($snapshot['merchant_order_no']);
+        $order->forceFill(['payout_configuration' => $snapshot])->save();
+        $previousPayout = $order->payout_number;
+        Http::fake([$config['create'] => Http::failedConnection()])->preventStrayRequests();
+        $delivery->process($order->task->id);
+        $this->assertSame('unresolved', $order->refresh()->status);
+
+        $channel->update(['configuration' => array_replace($config, ['secret' => 'rotated-secret'])]);
+        $missing = ['success' => false, 'errorCode' => 'BIZ_ERROR', 'subErrorCode' => 'MERCHANT_ORDER_NOT_EXISTS'];
+        Http::fake([
+            $config['query'] => Http::sequence()->push(['success' => false, 'errorCode' => 'BIZ_ERROR', 'subErrorCode' => 'WRONG_SIGN'])->push($missing),
+            $config['balance'] => Http::response(['success' => true, 'data' => [['currency' => 'BRL', 'balance' => 400]]]),
+            $config['create'] => Http::response(['success' => true, 'data' => ['orderNo' => 'new-reference']]),
+        ])->preventStrayRequests();
+
+        $unknownEvent = DB::table('pix_events')->where('pix_withdrawal_id', $order->id)->where('event', 'result_unknown');
+        $recordedAt = $unknownEvent->value('created_at');
+        $unknownEvent->update(['created_at' => $order->task->send_started_at->copy()->addMinutes(PixDelivery::SEND_LEASE_MINUTES)]);
+        try {
+            $withdrawals->cancelUnacceptedU2cPayout($order, $operator);
+            $this->fail('A recovered send lease must block cancellation.');
+        } catch (ValidationException) {
+            $this->assertSame('unresolved', $order->refresh()->status);
+            Http::assertNothingSent();
+        }
+        $unknownEvent->update(['created_at' => $recordedAt]);
+        try {
+            $withdrawals->cancelUnacceptedU2cPayout($order, $operator);
+            $this->fail('An authentication failure must block cancellation.');
+        } catch (ValidationException) {
+            $this->assertSame('unresolved', $order->refresh()->status);
+        }
+        $operator->roles()->firstOrFail()->update(['permissions' => ['pix.view', 'pix.review']]);
+        $this->actingAs($operator, 'web');
+        Livewire::test(ListPixPayouts::class)->assertTableActionVisible('cancel_unaccepted_payout', $order)
+            ->callTableAction('cancel_unaccepted_payout', $order)->assertHasNoTableActionErrors();
+        $this->assertSame('pending', $order->refresh()->status);
+        $this->assertNull($order->payout_number);
+        $this->assertNull($order->task);
+        $this->assertSame(400, $order->member->held_balance_cents);
+        $this->assertDatabaseHas('pix_events', ['pix_withdrawal_id' => $order->id, 'event' => 'u2cpay_attempt_cancelled',
+            'payout_number' => $previousPayout]);
+        Http::assertSent(function (Request $request) use ($config, $order): bool {
+            $fields = ['merchantId' => 'fixture-merchant', 'merchantOrderNo' => $order->order_number];
+
+            return $request->url() === $config['query'] && $request->hasHeader('Content-Type', 'application/x-www-form-urlencoded')
+                && $request->data() === $fields + ['sign' => ExternalPixChannel::signature($fields, 'rotated-secret')];
+        });
+        Http::assertNotSent(fn (Request $request) => $request->url() === $config['create']);
+
+        $withdrawals->approve($order, $operator, 'provider:'.$channel->id);
+        $order->refresh();
+        $this->assertNotSame($previousPayout, $order->payout_number);
+        $this->assertSame(400, $order->member->held_balance_cents);
+        $delivery->process($order->task->id);
+        $callback = ['merchantId' => 'fixture-merchant', 'merchantOrderNo' => $order->order_number,
+            'orderNo' => 'new-reference', 'status' => 'SUCCESS', 'currency' => 'BRL', 'amount' => 400];
+        $url = '/api/v1/pix/provider-callback/'.$channel->id;
+        $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.30'])->postJson($url,
+            $callback + ['sign' => ExternalPixChannel::signature($callback, 'rotated-secret')])->assertStatus(400);
+        $callback['merchantOrderNo'] = $order->payout_number;
+        $this->postJson($url, $callback + ['sign' => ExternalPixChannel::signature($callback, 'rotated-secret')])->assertOk();
+        $this->assertSame('paid', $order->refresh()->status);
         $this->assertSame(0, $order->member->held_balance_cents);
     }
 
@@ -198,7 +276,7 @@ class ExternalPixPayoutTest extends TestCase
         app(PixWithdrawals::class)->approve($order, $operator, 'provider:'.$channel->id, 'Nome De Teste');
         $order->task()->update(['send_started_at' => now()]);
         $channel->update(['configuration' => array_replace($config, ['secret' => 'new-secret'])]);
-        $data = ['merchantId' => 'fixture-merchant', 'merchantOrderNo' => $order->order_number,
+        $data = ['merchantId' => 'fixture-merchant', 'merchantOrderNo' => $order->refresh()->payout_number,
             'orderNo' => 'provider-ref', 'status' => 'FAILED', 'currency' => 'BRL', 'amount' => 400,
             'errorMsg' => ' Provider declined the payment '];
         $data['sign'] = ExternalPixChannel::signature($data, 'fixture-secret');
@@ -222,13 +300,15 @@ class ExternalPixPayoutTest extends TestCase
         [, $operator, $channel, $config] = $this->fixture('u2cpay');
         $operator->roles()->firstOrFail()->update(['permissions' => ['pix.view', 'pix.manage-channels']]);
         $this->actingAs($operator, 'web')->get('/admin/pix-withdrawals')->assertOk();
-        Livewire::test(ListPixPayoutChannels::class)->mountAction(TestAction::make('configure_u2cpay')->table($channel))
-            ->assertActionDataSet(['merchant' => 'fixture-merchant', 'secret' => null])
-            ->setActionData([
-                'enabled' => false, 'merchant' => 'updated-merchant', 'secret' => '',
-                'create' => $config['create'], 'query' => $config['query'], 'balance' => $config['balance'],
-                'callback_ips' => "192.0.2.45\n192.0.2.46", 'min_cents' => 100, 'max_cents' => 1500,
-            ])->callMountedAction()->assertHasNoActionErrors();
+        $page = Livewire::test(ListPixPayoutChannels::class)->mountAction(TestAction::make('configure_u2cpay')->table($channel))
+            ->assertActionDataSet(['merchant' => 'fixture-merchant', 'secret' => null]);
+        $this->assertStringContainsString('placeholder="********"', $page->getMountedActionModalHtml());
+        $this->assertStringNotContainsString('fixture-secret', $page->getMountedActionModalHtml());
+        $page->setActionData([
+            'enabled' => false, 'merchant' => 'updated-merchant', 'secret' => '',
+            'create' => $config['create'], 'query' => $config['query'], 'balance' => $config['balance'],
+            'callback_ips' => "192.0.2.45\n192.0.2.46", 'min_cents' => 100, 'max_cents' => 1500,
+        ])->callMountedAction()->assertHasNoActionErrors();
         $this->assertFalse($channel->refresh()->enabled);
         $this->assertSame('updated-merchant', $channel->configuration['merchant']);
         $this->assertSame('fixture-secret', $channel->configuration['secret']);

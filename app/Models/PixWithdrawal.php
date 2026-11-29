@@ -32,6 +32,11 @@ class PixWithdrawal extends Model
         return $this->belongsTo(Member::class);
     }
 
+    public function payoutChannel(): BelongsTo
+    {
+        return $this->belongsTo(PixPayoutChannel::class);
+    }
+
     public function reviewer(): BelongsTo
     {
         return $this->belongsTo(User::class, 'reviewer_id');
@@ -52,5 +57,14 @@ class PixWithdrawal extends Model
         return ($this->payout_number === null || ($this->payout_configuration['driver'] ?? null) === 'winwinpay')
             && in_array($this->status, ['processing', 'unresolved'], true)
             && $task?->send_started_at !== null && ! $task->lease_until?->isFuture();
+    }
+
+    public function canCancelUnacceptedU2cPayout(?PixTask $task): bool
+    {
+        return $this->status === 'unresolved' && $this->payout_number !== null
+            && ($this->payout_configuration['driver'] ?? null) === 'u2cpay'
+            && $this->channel_reference === null && $this->callback_received_at === null
+            && $task?->send_started_at !== null && $task->next_run_at === null && $task->lease_key === null
+            && $task->needs_review_at === null;
     }
 }

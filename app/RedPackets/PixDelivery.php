@@ -11,6 +11,8 @@ use Throwable;
 
 class PixDelivery
 {
+    public const SEND_LEASE_MINUTES = 5;
+
     public function __construct(
         private readonly PixWithdrawals $withdrawals,
         private readonly PixChannel $channel,
@@ -24,14 +26,17 @@ class PixDelivery
             return;
         }
 
-        $claim = $this->withdrawals->withLockedOrder($order, function (PixWithdrawal $current, ?RedPacketRound $round, Member $member, ?PixTask $task): ?array {
-            if (! in_array($current->status, ['processing', 'unresolved'], true) || $task?->paused_at !== null
+        $claim = $this->withdrawals->withLockedOrder($order, function (PixWithdrawal $current, ?RedPacketRound $round, Member $member, ?PixTask $task) use ($id): ?array {
+            if ($task?->id !== $id || ! in_array($current->status, ['processing', 'unresolved'], true) || $task->paused_at !== null
                 || $task?->next_run_at === null || $task->next_run_at->isFuture() || $task->lease_until?->isFuture()) {
                 return null;
             }
 
             $send = $task->send_started_at === null;
             if (! $send && $current->payout_number !== null && ($current->payout_configuration['driver'] ?? null) !== 'winwinpay') {
+                if (($current->payout_configuration['driver'] ?? null) === 'u2cpay') {
+                    $task->forceFill(['needs_review_at' => now()]);
+                }
                 $this->recordExternalSubmission($current, $task, new PixResult('unknown'));
 
                 return null;
@@ -46,7 +51,7 @@ class PixDelivery
 
             $key = (string) Str::uuid();
             $task->forceFill([
-                'lease_key' => $key, 'lease_until' => now()->addMinutes(5),
+                'lease_key' => $key, 'lease_until' => now()->addMinutes(self::SEND_LEASE_MINUTES),
                 'send_started_at' => $task->send_started_at ?? now(),
             ])->save();
             $this->withdrawals->event($current, $send ? 'send_started' : 'lookup_started');
@@ -95,7 +100,8 @@ class PixDelivery
 
     public function reconcileProviderCallback(PixWithdrawal $order, PixResult $result): void
     {
-        $this->withdrawals->withLockedOrder($order, function (PixWithdrawal $current, ?RedPacketRound $round, Member $member, ?PixTask $task) use ($result): void {
+        $this->withdrawals->withLockedOrder($order, function (PixWithdrawal $current, ?RedPacketRound $round, Member $member, ?PixTask $task) use ($order, $result): void {
+            abort_unless($current->payout_number === $order->payout_number, 409);
             if (($current->payout_configuration['driver'] ?? null) === 'winwinpay' && $current->channel_reference !== null) {
                 abort_unless($current->channel_reference === $result->reference, 400);
             }

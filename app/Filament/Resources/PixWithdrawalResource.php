@@ -16,6 +16,7 @@ use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
@@ -50,6 +51,7 @@ class PixWithdrawalResource extends Resource
         'failed' => '确认失败并解冻', 'result_unknown' => '渠道结果待确认', 'needs_review' => '转人工核对',
         'cpf_viewed' => '查看 CPF', 'awaiting_callback' => '等待三方回调', 'callback_pending' => '收到三方处理中回调',
         'manual_approved' => '审核通过，待人工出款', 'paid_manually' => '已登记人工出款',
+        'u2cpay_attempt_cancelled' => 'U2Cpay 确认原单不存在，取消本次出款并退回待审核',
     ];
 
     public static function canViewAny(): bool
@@ -154,6 +156,7 @@ class PixWithdrawalResource extends Resource
                         ->modalDescription(fn (PixWithdrawal $record): string => self::awaitingManualTransfer($record)
                             ? '请先核实渠道尚未转账。取消后将冻结款退回原来源。' : '取消后将冻结款退回原来源。')
                         ->action(fn (PixWithdrawal $record) => app(PixWithdrawals::class)->cancel($record, self::operator())),
+                    self::cancelUnacceptedPayoutAction(),
                     Action::make('manual_paid')->label('登记人工出款')->authorize(fn () => self::allowed('pix.review'))
                         ->visible(self::awaitingManualTransfer(...))
                         ->modalDescription(fn (PixWithdrawal $record): string => '请确认已通过'.($record->payout_channel_name ?? '人工 Pix 转账').'完成出款，再登记实际流水号。')
@@ -184,14 +187,34 @@ class PixWithdrawalResource extends Resource
             ]);
     }
 
+    public static function cancelUnacceptedPayoutAction(): Action
+    {
+        return Action::make('cancel_unaccepted_payout')->label('取消出款并重新审核')->requiresConfirmation()
+            ->authorize(fn () => self::allowed('pix.review'))
+            ->visible(fn (PixWithdrawal $record): bool => $record->canCancelUnacceptedU2cPayout($record->task))
+            ->modalDescription('系统将向 U2Cpay 查单。渠道确认原单不存在后，款项继续冻结，可在 Pix 提现列表重新审核。')
+            ->modalSubmitActionLabel('查单并取消')
+            ->action(function (Action $action, PixWithdrawal $record): void {
+                try {
+                    app(PixWithdrawals::class)->cancelUnacceptedU2cPayout($record, self::operator());
+                } catch (ValidationException $exception) {
+                    Notification::make()->title($exception->getMessage())->warning()->send();
+                    $action->halt();
+                }
+
+                Notification::make()->title('本次出款已取消，提现已退回待审核')->success()->send();
+            });
+    }
+
     public static function historyAction(): Action
     {
         return Action::make('history')->label('处理记录')->authorize(fn () => self::canViewAny())
             ->modalDescription(fn (PixWithdrawal $record): string => DB::table('pix_events')
                 ->leftJoin('users', 'users.id', '=', 'pix_events.user_id')
                 ->where('pix_withdrawal_id', $record->id)->orderByDesc('pix_events.id')
-                ->limit(20)->get(['event', 'pix_events.created_at', 'users.username'])
+                ->limit(20)->get(['event', 'pix_events.payout_number', 'pix_events.created_at', 'users.username'])
                 ->map(fn ($event): string => $event->created_at.' '.$event->username.' '.(self::EVENTS[$event->event] ?? $event->event)
+                    .($event->payout_number === null ? '' : ' '.$event->payout_number)
                     .(in_array($event->event, ['rejected', 'rejected_deducted'], true) ? ' '.$record->review_reason : ''))
                 ->implode(' · '))
             ->modalSubmitAction(false)->modalCancelActionLabel('关闭');

@@ -30,7 +30,8 @@ class ExternalPixCallbackController extends Controller
         }
         abort_unless(is_string($number) && Str::isUuid($number), 400);
         $order = PixWithdrawal::query()->where('payout_channel_id', $channel)->whereNotNull('payout_configuration')
-            ->where('order_number', $number)->firstOrFail();
+            ->where(fn ($query) => $query->where('order_number', $number)->when(! $form,
+                fn ($query) => $query->orWhere('payout_number', $number)))->firstOrFail();
         abort_unless($form === ($order->payout_configuration['driver'] === 'winwinpay'), 400);
         abort_unless($provider->authenticateCallback($order, $data, $this->sourceIp($request)), 403);
         $result = $provider->result($order, $data);

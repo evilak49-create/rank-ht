@@ -45,6 +45,7 @@ class ListPixPayoutChannels extends ListRecords
                 Toggle::make('enabled')->label('启用自动出款'),
                 TextInput::make('merchant')->label('商户号')->required()->maxLength($driver === 'winwinpay' ? 32 : 80),
                 TextInput::make('secret')->label('签名密钥')->password()->maxLength(255)
+                    ->placeholder(fn (PixPayoutChannel $record): ?string => filled($record->configuration['secret'] ?? null) ? '********' : null)
                     ->helperText($driver === 'winwinpay' ? '填写 WinwinPay 商户后台的 API Key。留空保留当前密钥。' : '留空保留当前密钥。'),
                 TextInput::make('create')->label('代付下单地址')->url()->required(),
                 TextInput::make('query')->label('代付查单地址')->url()->required(),
