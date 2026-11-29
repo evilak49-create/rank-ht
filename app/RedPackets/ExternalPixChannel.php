@@ -217,6 +217,22 @@ class ExternalPixChannel
         return md5(implode('&', $parts).'&secret='.$secret);
     }
 
+    public static function decodeForm(#[SensitiveParameter] string $body): array
+    {
+        $data = [];
+        foreach (explode('&', $body) as $pair) {
+            $fields = explode('=', $pair, 2);
+            $key = urldecode($fields[0]);
+            if (count($fields) !== 2 || preg_match('/\A[A-Za-z_][A-Za-z0-9_]*\z/', $key) !== 1 || array_key_exists($key, $data)) {
+                return [];
+            }
+
+            $data[$key] = urldecode($fields[1]);
+        }
+
+        return $data;
+    }
+
     private function request(#[SensitiveParameter] array $config, string $operation, #[SensitiveParameter] array $data): array
     {
         $body = $this->response($config, $operation, $data);

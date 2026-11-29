@@ -32,14 +32,15 @@ class ExternalPixPayoutTest extends TestCase
     public static function providers(): array
     {
         return [
-            ['u2cpay', 'merchantId', 'accountNo', 'SUCCESS'],
-            ['u2cpay', 'merchantId', 'accountNo', 'PAID'],
-            ['4zpay', 'merchantNo', 'account', 'SUCCESS'],
+            ['u2cpay', 'merchantId', 'accountNo', 'SUCCESS', false],
+            ['u2cpay', 'merchantId', 'accountNo', 'PAID', false],
+            ['u2cpay', 'merchantId', 'accountNo', 'PAID', true],
+            ['4zpay', 'merchantNo', 'account', 'SUCCESS', false],
         ];
     }
 
     #[DataProvider('providers')]
-    public function test_approval_submits_once_and_only_a_matching_callback_can_settle(string $driver, string $merchantField, string $accountField, string $status): void
+    public function test_approval_submits_once_and_only_a_matching_callback_can_settle(string $driver, string $merchantField, string $accountField, string $status, bool $form): void
     {
         [$order, $operator, $channel, $config] = $this->fixture($driver);
         $subject = app(PixWithdrawals::class);
@@ -82,10 +83,16 @@ class ExternalPixPayoutTest extends TestCase
         $this->assertSame(400, $order->member->held_balance_cents);
         Http::assertNotSent(fn (Request $request) => $request->url() === $config['query']);
 
-        $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.30'])
-            ->postJson('/api/v1/pix/provider-callback/'.$channel->id,
-                $payload + ['sign' => ExternalPixChannel::signature($payload, 'fixture-secret')])
-            ->assertOk();
+        $url = '/api/v1/pix/provider-callback/'.$channel->id;
+        $signed = $payload + ['sign' => ExternalPixChannel::signature($payload, 'fixture-secret')];
+        if ($form) {
+            $server = ['REMOTE_ADDR' => '192.0.2.30', 'CONTENT_TYPE' => 'application/x-www-form-urlencoded'];
+            $this->call('POST', $url, [], [], [], $server, http_build_query($signed).'&amount=400')->assertStatus(400);
+            $this->call('POST', $url, [], [], [], $server, http_build_query(array_replace($signed, ['amount' => 401])))->assertForbidden();
+            $this->call('POST', $url, [], [], [], $server, http_build_query($signed))->assertOk()->assertContent('success');
+        } else {
+            $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.30'])->postJson($url, $signed)->assertOk();
+        }
         $this->assertSame('paid', $order->refresh()->status);
         $this->assertNotNull($order->callback_received_at);
         $this->assertSame(0, $order->member->held_balance_cents);

@@ -100,28 +100,12 @@ class WinwinPixPayout
         $body = $response->body();
         $data = json_decode($body, true, 32, JSON_BIGINT_AS_STRING);
         if (! is_array($data) && str_starts_with(strtolower($response->header('Content-Type') ?? ''), 'application/x-www-form-urlencoded')) {
-            $data = self::decodeForm($body);
+            $data = ExternalPixChannel::decodeForm($body);
         }
 
         return is_array($data) && ($data['result_code'] ?? null) === 'SUCCESS'
             && $this->verify($data, $config['secret']) && (string) ($data['mch_id'] ?? '') === $config['merchant']
             ? $data : [];
-    }
-
-    public static function decodeForm(#[SensitiveParameter] string $body): array
-    {
-        $data = [];
-        foreach (explode('&', $body) as $pair) {
-            $fields = explode('=', $pair, 2);
-            $key = urldecode($fields[0]);
-            if (count($fields) !== 2 || preg_match('/\A[A-Za-z_][A-Za-z0-9_]*\z/', $key) !== 1 || array_key_exists($key, $data)) {
-                return [];
-            }
-
-            $data[$key] = urldecode($fields[1]);
-        }
-
-        return $data;
     }
 
     private function orderNumber(PixWithdrawal $order): string
