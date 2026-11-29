@@ -55,6 +55,7 @@ class PixPayoutResource extends Resource
             TextColumn::make('channel_reference')->label('三方单号')->placeholder('未取得')->searchable(),
             TextColumn::make('amount_cents')->label('金额')->formatStateUsing(fn (int $state): string => 'R$ '.PointRules::display($state, 2)),
             TextColumn::make('status')->label('结果')->badge()
+                ->color(FundOrderStatusColor::for(...))
                 ->formatStateUsing(fn (string $state): string => PixWithdrawalResource::STATUSES[$state] ?? $state),
             TextColumn::make('task.send_started_at')->label('发起出款时间')->dateTime()->placeholder('—'),
             TextColumn::make('callback_received_at')->label('最近有效回调时间')->dateTime()->placeholder('—'),

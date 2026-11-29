@@ -59,6 +59,7 @@ class PlatformFundOrderResource extends Resource
             TextColumn::make('balance_paid_cents')->label('余额实付')->formatStateUsing(fn (int $state): string => 'R$ '.PointRules::display($state, 2))->placeholder('历史订单'),
             TextColumn::make('amount_cents')->label('到账金额')->formatStateUsing(fn (int $state) => 'R$ '.PointRules::display($state, 2)),
             TextColumn::make('status')->label('状态')->badge()
+                ->color(FundOrderStatusColor::for(...))
                 ->formatStateUsing(fn (string $state, PlatformFundOrder $record): string => $state === 'rejected'
                     ? ($record->rejection_deducted ? '已拒绝，款项已扣除' : '已驳回并退款')
                     : (self::STATUSES[$state] ?? $state)),

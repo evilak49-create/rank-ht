@@ -77,7 +77,9 @@ class PixWithdrawalResource extends Resource
                 ->state(fn (PixWithdrawal $record): ?string => self::allowed('pix.review') ? $record->cpf_snapshot : Cpf::mask($record->cpf_snapshot))
                 ->copyable(fn (): bool => self::allowed('pix.review')),
             TextColumn::make('amount_cents')->label('提现金额')->formatStateUsing(fn (int $state) => 'R$ '.PointRules::display($state, 2)),
-            TextColumn::make('status')->label('状态')->badge()->formatStateUsing(fn (string $state) => self::STATUSES[$state]),
+            TextColumn::make('status')->label('状态')->badge()
+                ->color(FundOrderStatusColor::for(...))
+                ->formatStateUsing(fn (string $state) => self::STATUSES[$state]),
             TextColumn::make('payout_channel_name')->label('出款渠道')->placeholder('—'),
             TextColumn::make('payout_number')->label('出款单号')->placeholder('—')->copyable()
                 ->url(fn (PixWithdrawal $record): ?string => $record->payout_number === null ? null
