@@ -31,10 +31,8 @@ class SyncPromotionRecharges implements ShouldBeUnique, ShouldQueue
 
     public function handle(PlatformRecharges $recharges): void
     {
-        $binding = PlatformBinding::query()->with('member')
-            ->whereHas('member', fn ($query) => $query->whereNotNull('promotion_channel_id'))
-            ->find($this->bindingId);
-        if ($binding === null) {
+        $binding = PlatformBinding::query()->with('member')->find($this->bindingId);
+        if ($binding?->member === null) {
             return;
         }
 

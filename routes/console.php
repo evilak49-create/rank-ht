@@ -39,13 +39,12 @@ Schedule::command('cashback:dispatch')->everyFiveMinutes()
 Artisan::command('promotion-recharges:dispatch', function (): void {
     PlatformBinding::query()
         ->whereHas('platform', fn (Builder $platform) => $platform->available())
-        ->whereHas('member', fn (Builder $member) => $member->whereNotNull('promotion_channel_id'))
         ->select('id')->chunkById(200, function ($bindings): void {
             foreach ($bindings as $binding) {
                 SyncPromotionRecharges::dispatch($binding->id);
             }
         });
-})->purpose('Sync partner deposits for promotion channel reporting');
+})->purpose('Sync partner deposits for all available platform bindings');
 
 Schedule::command('promotion-recharges:dispatch')->cron('11 */6 * * *')->withoutOverlapping();
 

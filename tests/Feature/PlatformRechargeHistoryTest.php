@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\SyncPromotionRecharges;
 use App\Models\Member;
 use App\Models\Platform;
 use App\Models\PlatformBinding;
@@ -9,11 +10,40 @@ use App\Platforms\PlatformRecharges;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 class PlatformRechargeHistoryTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_scheduled_recharge_sync_persists_pages_without_a_promotion_channel(): void
+    {
+        $this->travelTo(now()->utc()->setDate(2026, 11, 22)->setTime(10, 30));
+        ['member' => $member, 'binding' => $binding] = $this->binding('panda', [
+            'endpoint' => 'https://partner.example.test/api/backend/trpc/user.list',
+            'admin_host' => 'admin.example.test', 'token' => 'fixture', 'account' => 'fixture',
+            'fingerprint' => 'fixture', 'region_id' => 1, 'tenant_id' => 17,
+        ]);
+        $this->assertNull($member->promotion_channel_id);
+        config(['services.platform_query.allowed_hosts' => ['partner.example.test']]);
+        Queue::fake();
+        $row = ['id' => 5000000000, 'userId' => 4000000001, 'amountChange' => 12345, 'tenantId' => 17, 'regionId' => 1,
+            'changeType' => 'recharge', 'createTime' => '2026-11-21T12:30:00.000Z', 'currency' => 'BRL'];
+        $response = fn (array $record) => ['result' => ['data' => ['json' => ['total' => 51, 'pageData' => [$record]]]]];
+        Http::preventStrayRequests();
+        Http::fake(['https://partner.example.test/api/backend/trpc/assetsChange.list*' => Http::sequence()
+            ->push($response($row))
+            ->push($response([...$row, 'id' => 5000000001]))]);
+
+        $this->artisan('promotion-recharges:dispatch')->assertSuccessful();
+        $service = app(PlatformRecharges::class);
+        Queue::pushed(SyncPromotionRecharges::class, fn ($job) => $job->bindingId === $binding->id && $job->page === 1)
+            ->sole()->handle($service);
+        Queue::pushed(SyncPromotionRecharges::class, fn ($job) => $job->bindingId === $binding->id && $job->page === 2)
+            ->sole()->handle($service);
+        $this->assertSame(['count' => 2, 'total_cents' => '24690'], $service->savedSummary($binding));
+    }
 
     public function test_panda_recharges_are_scoped_to_the_binding_and_upserted(): void
     {
