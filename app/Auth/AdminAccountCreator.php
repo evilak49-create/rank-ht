@@ -16,7 +16,7 @@ class AdminAccountCreator
                 ['permissions' => array_keys(AdminPermissions::LABELS)],
             );
             $user = new User(['username' => strtolower($username), 'name' => $name, 'password' => $password]);
-            $user->forceFill(['panel_enabled' => true])->save();
+            $user->forceFill(['panel_enabled' => true, 'admin_totp_required' => true])->save();
             $user->roles()->attach($role);
         }, 3);
     }

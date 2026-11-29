@@ -33,7 +33,8 @@ class AdminNavigationTest extends TestCase
         $this->assertSame(['会员管理', '平台管理', '域名管理', '资金管理', '活动管理', '内容管理', '客服管理', '系统管理'], array_keys($groups));
         $this->assertSame(['域名列表'], $groups['域名管理']);
         $this->assertContains('返利管理', $groups['平台管理']);
-        $this->assertContains('救援管理', $groups['平台管理']);
+        $this->assertContains('救援红包', $groups['平台管理']);
+        $this->get('/admin/rescue-packets')->assertOk()->assertDontSee('历史救援金');
         $this->assertContains('出款管理', $groups['资金管理']);
         $this->assertContains('三方渠道', $groups['资金管理']);
         $this->assertContains('对话列表', $groups['客服管理']);

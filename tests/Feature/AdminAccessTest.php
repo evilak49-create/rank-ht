@@ -3,10 +3,12 @@
 namespace Tests\Feature;
 
 use App\Auth\AdminAccess;
+use App\Auth\AdminAuthenticatorSession;
 use App\Filament\Resources\AdminAccountResource\Pages\ListAdminAccounts;
 use App\Filament\Resources\AdminRoleResource\Pages\ListAdminRoles;
 use App\Models\AdminRole;
 use App\Models\User;
+use Filament\Auth\MultiFactor\App\AppAuthentication;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -38,13 +40,20 @@ class AdminAccessTest extends TestCase
         $points = AdminRole::create(['name' => 'Points', 'permissions' => ['points.view']]);
         Livewire::test(ListAdminAccounts::class)->callAction('create_account', [
             'username' => 'Ops.1', 'password' => 'test-password',
+        ])->assertHasActionErrors(['allowed_ips']);
+        Livewire::test(ListAdminAccounts::class)->callAction('create_account', [
+            'username' => 'Ops.1', 'password' => 'test-password', 'allowed_ips' => "127.0.0.1\n2001:db8::/64",
         ])->assertHasNoActionErrors();
         $staff = User::where('username', 'ops.1')->sole();
+        $this->assertSame(['127.0.0.1', '2001:db8::/64'], $staff->admin_allowed_ips);
         Livewire::test(ListAdminAccounts::class)->callAction(TestAction::make('assign_roles')->table($staff), [
             'role_ids' => [$members->id, $points->id],
         ])->assertHasNoActionErrors();
         $this->assertTrue($staff->hasPermission('members.view'));
         $this->assertTrue($staff->hasPermission('points.view'));
+        $this->assertTrue($staff->admin_totp_required);
+        $staff->saveAppAuthenticationSecret(AppAuthentication::make()->generateSecret());
+        $this->withSession([AdminAuthenticatorSession::KEY => AdminAuthenticatorSession::proof($staff)]);
         $this->withSession(['password_hash_web' => null])->actingAs($staff, 'web')->get('/admin/members')->assertOk();
         $this->get('/admin/admin-roles')->assertForbidden();
         $this->withSession(['password_hash_web' => null])->actingAs($operator, 'web');

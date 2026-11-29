@@ -3,8 +3,13 @@
 namespace Tests\Feature;
 
 use App\Filament\Pages\AdminLogin;
+use App\Auth\AdminAppAuthentication;
+use App\Auth\AdminAuthenticatorSession;
+use App\Models\User;
+use Filament\Auth\MultiFactor\App\AppAuthentication;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
+use Livewire\Mechanisms\HandleRequests\EndpointResolver;
 use Tests\TestCase;
 
 class AdminLoginTest extends TestCase
@@ -25,5 +30,60 @@ class AdminLoginTest extends TestCase
 
         $this->assertAuthenticated('web');
         $this->assertDatabaseHas('users', ['username' => 'operator', 'email' => null]);
+        $this->get('/admin')->assertRedirect(route('filament.admin.auth.multi-factor-authentication.set-up-required'));
+        $this->get(route('filament.admin.auth.multi-factor-authentication.set-up-required'))->assertOk();
+        $provider = AdminAppAuthentication::make();
+        $secret = $provider->generateSecret();
+        $this->assertStringStartsWith('data:image/', $provider->generateQrCodeDataUri($secret));
+        $provider->saveSecret(auth('web')->user(), $secret);
+        $this->get('/admin')->assertOk();
+    }
+
+    public function test_an_enrolled_admin_needs_a_valid_totp_to_sign_in(): void
+    {
+        $staff = User::factory()->create(['username' => 'operator', 'password' => '12345']);
+        $staff->forceFill(['panel_enabled' => true, 'admin_totp_required' => true])->save();
+        $provider = AppAuthentication::make();
+        $secret = $provider->generateSecret();
+        $staff->saveAppAuthenticationSecret($secret);
+        $this->assertNotSame($secret, $staff->getRawOriginal('admin_totp_secret'));
+        $login = Livewire::test(AdminLogin::class)->fillForm(['username' => 'operator', 'password' => '12345'])
+            ->call('authenticate')->assertHasNoFormErrors();
+        $this->assertGuest('web');
+        $login->set('data.multiFactor.app.code', $provider->getCurrentCode($staff))
+            ->call('authenticate')->assertHasNoFormErrors();
+        $this->assertAuthenticatedAs($staff, 'web');
+        $page = $this->get('/admin')->assertOk();
+        $this->assertSame(1, preg_match('/wire:snapshot="([^"]+)"/', $page->getContent(), $match));
+        $payload = ['components' => [['snapshot' => html_entity_decode($match[1], ENT_QUOTES), 'updates' => [], 'calls' => []]]];
+        $this->withSession([AdminAuthenticatorSession::KEY => null])
+            ->postJson(EndpointResolver::updatePath(), $payload, ['X-Livewire' => 'true'])
+            ->assertRedirect('/admin/login');
+    }
+
+    public function test_ip_allowlist_is_specific_to_the_account_and_applies_to_existing_sessions(): void
+    {
+        $staff = User::factory()->create(['username' => 'restricted', 'password' => 'secret-password']);
+        $staff->forceFill(['panel_enabled' => true, 'admin_allowed_ips' => ['198.51.100.0/24']])->save();
+        Livewire::test(AdminLogin::class)->fillForm(['username' => 'restricted', 'password' => 'secret-password'])
+            ->call('authenticate')->assertHasFormErrors(['username']);
+        $this->assertGuest('web');
+        $this->get('/admin/login')->assertOk();
+
+        $this->actingAs($staff, 'web');
+        $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.5'])
+            ->get('/admin', ['CF-Connecting-IP' => '198.51.100.5', 'X-Forwarded-For' => '198.51.100.5'])
+            ->assertForbidden();
+        $page = $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.5'])->get('/admin')->assertOk();
+        $this->assertSame(1, preg_match('/wire:snapshot="([^"]+)"/', $page->getContent(), $match));
+        $payload = ['components' => [['snapshot' => html_entity_decode($match[1], ENT_QUOTES), 'updates' => [], 'calls' => []]]];
+        $this->postJson(EndpointResolver::updatePath(), $payload, ['X-Livewire' => 'true'])->assertOk();
+        $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.5'])
+            ->postJson(EndpointResolver::updatePath(), $payload, ['X-Livewire' => 'true'])->assertForbidden();
+        $this->withServerVariables(['REMOTE_ADDR' => '173.245.48.10'])
+            ->get('/admin', ['CF-Connecting-IP' => '198.51.100.5'])->assertOk();
+        $this->get('/admin', ['CF-Connecting-IP' => '203.0.113.5'])->assertForbidden();
+        $this->get('/admin/protection-claims/1/evidence/1')->assertForbidden();
+        $this->get('/up')->assertOk();
     }
 }

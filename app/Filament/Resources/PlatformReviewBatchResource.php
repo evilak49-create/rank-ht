@@ -23,7 +23,7 @@ class PlatformReviewBatchResource extends Resource
 {
     protected static ?string $model = PlatformReviewBatch::class;
 
-    protected static ?string $pluralModelLabel = 'AI 评价批次';
+    protected static ?string $pluralModelLabel = 'AI评价';
 
     protected static string|\UnitEnum|null $navigationGroup = '平台管理';
 
@@ -39,6 +39,7 @@ class PlatformReviewBatchResource extends Resource
         'format_updated' => '旧版批次，请重新发起',
         'source_changed' => '生成期间平台资料发生变更',
         'worker_interrupted' => '队列任务多次中断',
+        'automatic_disabled' => '自动评价已停用或平台不可用',
     ];
 
     public static function canViewAny(): bool
@@ -57,7 +58,8 @@ class PlatformReviewBatchResource extends Resource
             TextColumn::make('status')->label('状态')->badge()->formatStateUsing(fn (string $state): string => self::STATES[$state]),
             TextColumn::make('quantity')->label('条数'),
             TextColumn::make('model')->label('模型')->placeholder('—'),
-            TextColumn::make('operator.username')->label('发起人'),
+            TextColumn::make('operator.username')->label('发起人')
+                ->formatStateUsing(fn (string $state, PlatformReviewBatch $record): string => $record->automatic_date === null ? $state : '自动生成'),
             TextColumn::make('failure_code')->label('失败原因')->formatStateUsing(fn (string $state): string => self::ERRORS[$state]),
             TextColumn::make('created_at')->label('发起时间')->dateTime(),
             TextColumn::make('finished_at')->label('完成时间')->dateTime(),

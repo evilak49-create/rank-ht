@@ -2,6 +2,7 @@
 
 namespace App\Providers\Filament;
 
+use App\Auth\AdminAppAuthentication;
 use App\Filament\Pages\AdminLogin;
 use App\Filament\Pages\AiSettings;
 use App\Filament\Pages\Dashboard;
@@ -42,6 +43,8 @@ use App\Filament\Resources\SupportConversationResource;
 use App\Filament\Resources\SupportFaqResource;
 use App\Filament\Widgets\OperationsOverview;
 use App\Filament\Widgets\OperationsQueue;
+use App\Http\Middleware\RequireAdminIp;
+use App\Http\Middleware\RequireAdminTotp;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -66,6 +69,9 @@ class AdminPanelProvider extends PanelProvider
             ->path('admin')
             ->login(AdminLogin::class)
             ->authGuard('web')
+            ->multiFactorAuthentication(AdminAppAuthentication::make()->brandName('返利网运营后台')->codeWindow(1), isRequired: true)
+            ->multiFactorAuthenticationRequiredMiddlewareName(RequireAdminTotp::class)
+            ->persistentMiddleware([RequireAdminTotp::class])
             ->brandName('返利网运营后台')
             ->navigationGroups([
                 NavigationGroup::make('会员管理'),
@@ -95,6 +101,7 @@ class AdminPanelProvider extends PanelProvider
                 EncryptCookies::class,
                 AddQueuedCookiesToResponse::class,
                 StartSession::class,
+                RequireAdminIp::class,
                 AuthenticateSession::class,
                 ShareErrorsFromSession::class,
                 PreventRequestForgery::class,

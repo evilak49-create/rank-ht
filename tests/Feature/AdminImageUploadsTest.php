@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Auth\AdminAccountCreator;
+use App\Auth\AdminAppAuthentication;
 use App\Content\Publishing;
 use App\Filament\Resources\HelpArticleResource\Pages\ListHelpArticles;
 use App\Filament\Resources\SiteBannerResource\Pages\ListSiteBanners;
@@ -67,7 +68,10 @@ class AdminImageUploadsTest extends TestCase
     {
         Storage::fake('site-images');
         app(AdminAccountCreator::class)->create('admin-uploads', 'Admin', 'password');
-        $this->actingAs(User::query()->where('username', 'admin-uploads')->sole(), 'web');
+        $operator = User::query()->where('username', 'admin-uploads')->sole();
+        $this->actingAs($operator, 'web');
+        $provider = AdminAppAuthentication::make();
+        $provider->saveSecret($operator, $provider->generateSecret());
         $this->get('/admin')->assertOk()->assertSeeInOrder([
             '运营总览', '会员管理', '平台管理', '资金管理', '活动管理', '内容管理', '客服管理', '系统管理',
         ]);

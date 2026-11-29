@@ -4,6 +4,7 @@ use App\Http\Controllers\ExternalPixCallbackController;
 use App\Http\Controllers\SimulatedPixCallbackController;
 use App\Http\Controllers\SiteImageController;
 use App\Http\Controllers\SiteInstallController;
+use App\Http\Middleware\RequireAdminIp;
 use App\Installation\InstallerAccess;
 use App\Storage\PublicImages;
 use Illuminate\Foundation\Application;
@@ -32,6 +33,7 @@ $app = Application::configure(basePath: dirname(__DIR__))
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->web(append: [RequireAdminIp::class]);
         $middleware->trimStrings(except: ['db_password']);
         $middleware->redirectGuestsTo(
             fn (Request $request): ?string => $request->is('api/*') ? null : route('filament.admin.auth.login'),

@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['platform_id', 'user_id', 'request_id', 'quantity', 'facts', 'status'])]
+#[Fillable(['platform_id', 'user_id', 'request_id', 'quantity', 'facts', 'status', 'automatic_date'])]
 class PlatformReviewBatch extends Model
 {
     protected function casts(): array

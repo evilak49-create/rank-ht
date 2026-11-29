@@ -24,6 +24,49 @@ class PlatformReviewBatchTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_automatic_reviews_respect_settings_and_only_publish_one_batch_per_platform_per_day(): void
+    {
+        [$operator, $platform, $service] = $this->fixture(result: ['items' => [
+            ['display_name' => '219****4321', 'body' => 'Convém avaliar a reputação e a estabilidade antes de usar.'],
+        ]]);
+        $platform->forceFill(['active_query_revision' => 1])->save();
+        Platform::create(['name' => 'Pending', 'promotion_url' => 'https://pending.example.test', 'rating' => 5]);
+        Queue::fake();
+        $this->artisan('platform-reviews:dispatch')->assertSuccessful();
+        $this->assertDatabaseEmpty('platform_review_batches');
+
+        $this->actingAs($operator, 'web');
+        Livewire::test(\App\Filament\Resources\PlatformReviewBatchResource\Pages\ListPlatformReviewBatches::class)
+            ->assertSee('评价配置')->callAction('review_settings', [
+                'enabled' => true, 'min_quantity' => 1, 'max_quantity' => 1, 'requirements' => 'Prefira frases neutras.',
+            ])->assertHasNoActionErrors();
+        $this->artisan('platform-reviews:dispatch')->assertSuccessful();
+        $this->artisan('platform-reviews:dispatch')->assertSuccessful();
+        $batch = PlatformReviewBatch::query()->sole();
+        $this->assertSame($platform->id, $batch->platform_id);
+        $this->assertSame($operator->id, $batch->user_id);
+        $this->assertNotNull($batch->automatic_date);
+        $this->assertSame(1, $batch->quantity);
+        $service->process($batch->id);
+        $this->getJson('/api/v1/platforms/'.$platform->id.'/reviews')->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.source', 'ai');
+        Http::assertSent(fn ($request) => str_contains($request['messages'][1]['content'] ?? '', 'Prefira frases neutras.'));
+        $this->travel(1)->day();
+        $this->artisan('platform-reviews:dispatch')->assertSuccessful();
+        $this->assertDatabaseCount('platform_review_batches', 2);
+        Livewire::test(\App\Filament\Resources\PlatformReviewBatchResource\Pages\ListPlatformReviewBatches::class)
+            ->callAction('review_settings', [
+                'enabled' => false, 'min_quantity' => 1, 'max_quantity' => 5, 'requirements' => null,
+            ])->assertHasNoActionErrors();
+        $pending = PlatformReviewBatch::query()->latest('id')->firstOrFail();
+        $service->process($pending->id);
+        $this->assertSame('automatic_disabled', $pending->refresh()->failure_code);
+        $this->assertDatabaseCount('platform_reviews', 1);
+        $this->travel(1)->day();
+        $this->artisan('platform-reviews:dispatch')->assertSuccessful();
+        $this->assertDatabaseCount('platform_review_batches', 2);
+    }
+
     public function test_review_moderator_can_remove_a_published_review_from_the_list_and_count(): void
     {
         [$operator, $platform, $service] = $this->fixture();

@@ -11,6 +11,7 @@ use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
 use Filament\Tables\Columns\IconColumn;
@@ -49,7 +50,8 @@ class AdminAccountResource extends Resource
             IconColumn::make('panel_enabled')->label('启用')->boolean(),
         ])->recordActions([
             Action::make('edit_account')->label('编辑')->authorize(fn () => self::canViewAny())->visible(self::mayManage(...))
-                ->fillForm(fn (User $record): array => $record->only(['username', 'name']))->schema(self::fields())
+                ->fillForm(fn (User $record): array => $record->only(['username', 'name'])
+                    + ['allowed_ips' => implode("\n", $record->admin_allowed_ips ?? [])])->schema(self::fields())
                 ->action(fn (Action $action, User $record, array $data) => ActionForm::submit($action,
                     fn () => app(AdminAccess::class)->saveAccount($record, $data, Filament::auth()->user()))),
             Action::make('assign_roles')->label('分配角色')->authorize(fn () => self::canAssign())->visible(self::mayManage(...))
@@ -70,7 +72,7 @@ class AdminAccountResource extends Resource
     public static function createAction(): Action
     {
         return Action::make('create_account')->label('新增账号')->authorize(fn () => self::canViewAny())
-            ->schema([...self::fields(), self::passwordField()])
+            ->schema([...self::fields(requireIp: true), self::passwordField()])
             ->action(fn (Action $action, array $data) => ActionForm::submit($action,
                 fn () => app(AdminAccess::class)->saveAccount(null, $data, Filament::auth()->user())));
     }
@@ -90,11 +92,13 @@ class AdminAccountResource extends Resource
                 fn () => app(AdminAccess::class)->setEnabled($record, $enabled, Filament::auth()->user())));
     }
 
-    private static function fields(): array
+    private static function fields(bool $requireIp = false): array
     {
         return [
             TextInput::make('username')->label('登录账号')->required()->rules(AdminCredentials::USERNAME_RULES),
             TextInput::make('name')->label('显示名称（选填）')->maxLength(100),
+            Textarea::make('allowed_ips')->label('IP 白名单')->required($requireIp)->rows(3)->maxLength(2500)
+                ->helperText('每行填写一个 IPv4、IPv6 或 CIDR。仅白名单内的地址可登录和使用此账号。'),
         ];
     }
 

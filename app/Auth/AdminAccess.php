@@ -49,19 +49,30 @@ class AdminAccess
                 'name' => ['nullable', 'string', 'max:100'],
                 'username' => [...AdminCredentials::USERNAME_RULES, Rule::unique('users')->ignore($target->id)],
                 ...($account === null ? ['password' => AdminCredentials::passwordRules()] : []),
+                'allowed_ips' => [$account === null ? 'required' : 'nullable', 'string', 'max:2500'],
             ])->validate();
             $fields['name'] = filled($fields['name'] ?? null) ? $fields['name'] : $fields['username'];
-            $before = $target->only(['username', 'name']);
+            $auditKeys = ['username', 'name', 'admin_allowed_ips'];
+            $before = $target->only($auditKeys);
+            if (array_key_exists('allowed_ips', $fields)) {
+                $ips = array_values(array_unique(preg_split('/[\s,]+/', (string) $fields['allowed_ips'], -1, PREG_SPLIT_NO_EMPTY)));
+                if (count($ips) > 50 || array_filter($ips, fn (string $rule): bool => ! AdminIpAccess::validRule($rule)) !== []
+                    || ($ips === [] && ($account === null || $target->admin_allowed_ips !== null))) {
+                    throw ValidationException::withMessages(['allowed_ips' => '请输入有效的 IP 或 CIDR，最多 50 项。']);
+                }
+                $target->forceFill(['admin_allowed_ips' => $ips === [] ? null : $ips]);
+                unset($fields['allowed_ips']);
+            }
             $target->fill($fields);
             if ($account === null) {
-                $target->forceFill(['panel_enabled' => true]);
+                $target->forceFill(['panel_enabled' => true, 'admin_totp_required' => true]);
             }
             if (! $target->isDirty()) {
                 return;
             }
             $target->save();
             $this->audit($actor, $account === null ? 'account.created' : 'account.updated', [
-                'before' => $account === null ? null : $before, 'after' => $target->only(['username', 'name']),
+                'before' => $account === null ? null : $before, 'after' => $target->only($auditKeys),
             ], target: $target);
         });
     }
