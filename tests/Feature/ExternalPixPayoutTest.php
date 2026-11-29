@@ -85,12 +85,20 @@ class ExternalPixPayoutTest extends TestCase
 
         $url = '/api/v1/pix/provider-callback/'.$channel->id;
         $signed = $payload + ['sign' => ExternalPixChannel::signature($payload, 'fixture-secret')];
+        $server = ['REMOTE_ADDR' => '192.0.2.30', 'CONTENT_TYPE' => 'application/x-www-form-urlencoded'];
         if ($form) {
-            $server = ['REMOTE_ADDR' => '192.0.2.30', 'CONTENT_TYPE' => 'application/x-www-form-urlencoded'];
+            $this->call('POST', $url, [], [], [], array_replace($server, ['CONTENT_TYPE' => 'text/plain']), http_build_query($signed))
+                ->assertStatus(400);
+            $this->call('POST', $url, [], [], [], $server, http_build_query(
+                array_replace($signed, ['merchantOrderNo' => '', 'out_trade_no' => str_replace('-', '', $order->order_number)])
+            ))->assertStatus(400);
             $this->call('POST', $url, [], [], [], $server, http_build_query($signed).'&amount=400')->assertStatus(400);
             $this->call('POST', $url, [], [], [], $server, http_build_query(array_replace($signed, ['amount' => 401])))->assertForbidden();
             $this->call('POST', $url, [], [], [], $server, http_build_query($signed))->assertOk()->assertContent('success');
         } else {
+            if ($driver === '4zpay') {
+                $this->call('POST', $url, [], [], [], $server, http_build_query($signed))->assertStatus(400);
+            }
             $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.30'])->postJson($url, $signed)->assertOk();
         }
         $this->assertSame('paid', $order->refresh()->status);
@@ -165,10 +173,12 @@ class ExternalPixPayoutTest extends TestCase
         $callback = ['merchantId' => 'fixture-merchant', 'merchantOrderNo' => $order->order_number,
             'orderNo' => 'new-reference', 'status' => 'SUCCESS', 'currency' => 'BRL', 'amount' => 400];
         $url = '/api/v1/pix/provider-callback/'.$channel->id;
-        $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.30'])->postJson($url,
-            $callback + ['sign' => ExternalPixChannel::signature($callback, 'rotated-secret')])->assertStatus(400);
+        $post = fn (array $fields) => $this->call('POST', $url, [], [], [],
+            ['REMOTE_ADDR' => '192.0.2.30', 'CONTENT_TYPE' => 'application/x-www-form-urlencoded'],
+            http_build_query($fields + ['sign' => ExternalPixChannel::signature($fields, 'rotated-secret')]));
+        $post($callback)->assertStatus(400);
         $callback['merchantOrderNo'] = $order->payout_number;
-        $this->postJson($url, $callback + ['sign' => ExternalPixChannel::signature($callback, 'rotated-secret')])->assertOk();
+        $post($callback)->assertOk();
         $this->assertSame('paid', $order->refresh()->status);
         $this->assertSame(0, $order->member->held_balance_cents);
     }
@@ -289,14 +299,13 @@ class ExternalPixPayoutTest extends TestCase
             'errorMsg' => ' Provider declined the payment '];
         $data['sign'] = ExternalPixChannel::signature($data, 'fixture-secret');
         $url = '/api/v1/pix/provider-callback/'.$channel->id;
-        $this->postJson($url, $data)->assertForbidden();
-        $this->postJson($url, $data, ['CF-Connecting-IP' => '192.0.2.30'])->assertForbidden();
-        $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.30']);
-        $this->postJson($url, array_replace($data, ['amount' => 401]))->assertForbidden();
-        $this->withServerVariables(['REMOTE_ADDR' => '104.16.0.1'])
-            ->postJson($url, $data, ['CF-Connecting-IP' => '192.0.2.30'])->assertOk()->assertContent('success');
-        $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.30']);
-        $this->postJson($url, $data)->assertOk();
+        $post = fn (array $fields, string $ip = '127.0.0.1', array $headers = []) => $this->call('POST', $url, [], [], [],
+            ['REMOTE_ADDR' => $ip, 'CONTENT_TYPE' => 'application/x-www-form-urlencoded'] + $headers, http_build_query($fields));
+        $post($data)->assertForbidden();
+        $post($data, '127.0.0.1', ['HTTP_CF_CONNECTING_IP' => '192.0.2.30'])->assertForbidden();
+        $post(array_replace($data, ['amount' => 401]), '192.0.2.30')->assertForbidden();
+        $post($data, '104.16.0.1', ['HTTP_CF_CONNECTING_IP' => '192.0.2.30'])->assertOk()->assertContent('success');
+        $post($data, '192.0.2.30')->assertOk();
         $this->assertSame('failed', $order->refresh()->status);
         $this->assertSame(1000, $order->member->available_balance_cents);
         $this->assertSame(0, $order->member->held_balance_cents);

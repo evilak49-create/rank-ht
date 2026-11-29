@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Cloudflare;
+use App\Models\PixPayoutChannel;
 use App\Models\PixWithdrawal;
 use App\RedPackets\ExternalPixChannel;
 use App\RedPackets\PixDelivery;
@@ -17,26 +18,26 @@ class ExternalPixCallbackController extends Controller
     {
         $body = $request->getContent();
         abort_unless(strlen($body) <= 16_384, 400);
-        $form = $request->getContentTypeFormat() === 'form';
-        abort_unless($form || $request->isJson(), 400);
+        $driver = PixPayoutChannel::query()->whereKey($channel)->value('driver');
+        $callback = ExternalPixChannel::PROVIDERS[$driver]['callback'] ?? null;
+        abort_if($callback === null, 404);
+        $contentType = strtolower(trim(explode(';', $request->header('Content-Type', ''), 2)[0]));
+        abort_unless(in_array($contentType, $callback['content_types'], true), 400);
         // Middleware normalizes request fields, while the signature covers the original values.
-        $data = $form ? ExternalPixChannel::decodeForm($body) : json_decode($body, true, 32, JSON_BIGINT_AS_STRING);
+        $data = $contentType === 'application/x-www-form-urlencoded'
+            ? ExternalPixChannel::decodeForm($body)
+            : json_decode($body, true, 32, JSON_BIGINT_AS_STRING);
         abort_unless(is_array($data) && ! array_is_list($data), 400);
-        $winwinForm = $form && array_key_exists('out_trade_no', $data);
-        $number = $data[$winwinForm ? 'out_trade_no' : 'merchantOrderNo'] ?? null;
-        if ($winwinForm) {
+        $number = $data[$callback['order_field']] ?? null;
+        if ($callback['compact_uuid']) {
             abort_unless(is_string($number) && preg_match('/\A[0-9a-f]{32}\z/', $number) === 1, 400);
             $number = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split($number, 4));
         }
         abort_unless(is_string($number) && Str::isUuid($number), 400);
         $order = PixWithdrawal::query()->where('payout_channel_id', $channel)->whereNotNull('payout_configuration')
-            ->where(fn ($query) => $query->where('order_number', $number)->when(! $winwinForm,
+            ->where(fn ($query) => $query->where('order_number', $number)->when(! $callback['compact_uuid'],
                 fn ($query) => $query->orWhere('payout_number', $number)))->firstOrFail();
-        abort_unless(match ($order->payout_configuration['driver']) {
-            'winwinpay' => $winwinForm,
-            'u2cpay' => ! $winwinForm,
-            default => ! $form,
-        }, 400);
+        abort_unless($order->payout_configuration['driver'] === $driver, 400);
         abort_unless($provider->authenticateCallback($order, $data, $this->sourceIp($request)), 403);
         $result = $provider->result($order, $data);
         abort_if($result === null, 400);
@@ -44,7 +45,7 @@ class ExternalPixCallbackController extends Controller
 
         $delivery->reconcileProviderCallback($order, $result);
 
-        return response($winwinForm ? 'SUCCESS' : 'success', 200)->header('Content-Type', 'text/plain');
+        return response($callback['acknowledgement'], 200)->header('Content-Type', 'text/plain');
     }
 
     private function sourceIp(Request $request): string

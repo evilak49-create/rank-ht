@@ -16,17 +16,27 @@ class ExternalPixChannel
             'label' => 'U2Cpay', 'host' => 'gateway.novavexis.com',
             'create' => '/api/open/merchant/payment/create', 'query' => '/api/open/merchant/payment/query',
             'balance' => '/api/open/merchant/balance/query',
+            'request_format' => 'form', 'merchant_field' => 'merchantId', 'account_field' => 'accountNo',
+            'paid_statuses' => ['PAID', 'SUCCESS'],
+            'callback' => ['content_types' => ['application/json', 'application/x-www-form-urlencoded'], 'order_field' => 'merchantOrderNo',
+                'compact_uuid' => false, 'acknowledgement' => 'success'],
             'ips' => '34.41.185.92 34.59.21.204 104.197.83.218 35.223.151.137 34.122.32.196 34.56.70.140 35.224.215.26 34.56.91.65 34.16.3.97 34.72.99.136 34.57.17.247 34.45.242.132',
         ],
         '4zpay' => [
             'label' => '4zpay', 'host' => 'gw.infyric.com',
             'create' => '/api/open/flex/order/payment/add', 'query' => '/api/open/flex/order/payment/get',
             'balance' => '/api/open/flex/account/balance/get',
+            'request_format' => 'json', 'merchant_field' => 'merchantNo', 'account_field' => 'account',
+            'paid_statuses' => ['SUCCESS'],
+            'callback' => ['content_types' => ['application/json'], 'order_field' => 'merchantOrderNo',
+                'compact_uuid' => false, 'acknowledgement' => 'success'],
             'ips' => '34.151.244.142 35.247.254.113 34.151.211.73 34.151.249.49 34.95.207.120 35.199.116.129',
         ],
         'winwinpay' => [
             'label' => 'WinwinPay', 'host' => 'bra.oppay.group',
             'create' => '/pay/transfer', 'query' => '/pay/transquery', 'balance' => '/pay/balancequery',
+            'callback' => ['content_types' => ['application/x-www-form-urlencoded'], 'order_field' => 'out_trade_no',
+                'compact_uuid' => true, 'acknowledgement' => 'SUCCESS'],
             'ips' => '43.157.129.31 43.157.136.102 43.157.173.211 43.157.159.94',
         ],
     ];
@@ -77,7 +87,7 @@ class ExternalPixChannel
             return $this->winwinPay->send($order);
         }
 
-        $accountKey = $config['driver'] === '4zpay' ? 'account' : 'accountNo';
+        $accountKey = self::PROVIDERS[$config['driver']]['account_field'];
         $response = $this->request($config, 'create', $this->identifiers($order) + [
             'amount' => $order->amount_cents,
             'currency' => 'BRL',
@@ -185,9 +195,12 @@ class ExternalPixChannel
             return null;
         }
 
-        return match ($data['status'] ?? null) {
-            'SUCCESS' => new PixResult('paid', $reference),
-            'PAID' => $order->payout_configuration['driver'] === 'u2cpay' ? new PixResult('paid', $reference) : null,
+        $status = $data['status'] ?? null;
+        if (in_array($status, self::PROVIDERS[$order->payout_configuration['driver']]['paid_statuses'], true)) {
+            return new PixResult('paid', $reference);
+        }
+
+        return match ($status) {
             'FAILED', 'REJECT' => new PixResult('failed', $reference),
             'TOBE_AUDIT', 'PAYING' => new PixResult('unknown', $reference),
             default => null,
@@ -246,7 +259,7 @@ class ExternalPixChannel
             return [];
         }
         $client = Http::acceptJson()->withoutRedirecting()->connectTimeout(5)->timeout(15);
-        $client = $config['driver'] === 'u2cpay' ? $client->asForm() : $client->asJson();
+        $client = self::PROVIDERS[$config['driver']]['request_format'] === 'form' ? $client->asForm() : $client->asJson();
         $response = $client->post($config[$operation], $data + ['sign' => self::signature($data, $config['secret'])]);
         $body = $response->json();
 
@@ -263,6 +276,6 @@ class ExternalPixChannel
 
     private function merchantField(string $driver): string
     {
-        return $driver === '4zpay' ? 'merchantNo' : 'merchantId';
+        return self::PROVIDERS[$driver]['merchant_field'];
     }
 }
