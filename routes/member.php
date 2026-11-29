@@ -15,6 +15,7 @@ use App\Http\Controllers\PublicContentController;
 use App\Http\Controllers\RedemptionHistoryController;
 use App\Http\Controllers\RedPacketController;
 use App\Http\Controllers\RescueFundController;
+use App\Http\Controllers\RescuePacketController;
 use App\Http\Controllers\ShippingAddressController;
 use App\Http\Controllers\ShopController;
 use App\Http\Controllers\SupportController;
@@ -96,6 +97,11 @@ Route::prefix('api/v1')->middleware(PreventClientApiCaching::class)->group(funct
         Route::get('cash-wallet/withdrawals', [PixController::class, 'cashWithdrawals']);
         Route::post('cash-wallet/withdrawals', [PixController::class, 'withdrawCash'])->middleware('throttle:6,1');
         Route::get('rescue-fund', [RescueFundController::class, 'index'])->middleware('throttle:12,1,rescue-fund-index');
+        Route::get('rescue-packets', [RescuePacketController::class, 'index'])->middleware('throttle:30,1,rescue-packets');
+        Route::post('rescue-packets/{packet}/open', [RescuePacketController::class, 'open'])
+            ->whereNumber('packet')->middleware('throttle:20,1,rescue-packet-open');
+        Route::post('rescue-packets/{packet}/rain', [RescuePacketController::class, 'rain'])
+            ->whereNumber('packet')->middleware('throttle:20,1,rescue-packet-rain');
         Route::post('rescue-fund/{binding}/claim', [RescueFundController::class, 'claim'])
             ->whereNumber('binding')->middleware('throttle:8,1,rescue-fund-claim');
         Route::get('check-in', [CheckinController::class, 'status']);

@@ -35,6 +35,9 @@ class CashWalletEntryController extends Controller
         $claimIds = $entries->getCollection()->where('source', 'rescue_fund')->pluck('source_id')->all();
         $claimPlatforms = $claimIds === [] ? collect() : DB::table('rescue_fund_claims')
             ->where('member_id', $request->user()->id)->whereIn('id', $claimIds)->pluck('platform_name', 'id');
+        $packetIds = $entries->getCollection()->where('source', 'rescue_packet')->pluck('source_id')->all();
+        $packetPlatforms = $packetIds === [] ? collect() : DB::table('rescue_packets')
+            ->where('member_id', $request->user()->id)->whereIn('id', $packetIds)->pluck('platform_name', 'id');
 
         return response()->json($entries->through(fn (object $entry): array => [
             'id' => (int) $entry->id,
@@ -45,6 +48,7 @@ class CashWalletEntryController extends Controller
             'platform_name' => match ($entry->source) {
                 'rebate' => $entry->rebate_platform,
                 'rescue_fund' => $claimPlatforms->get($entry->source_id),
+                'rescue_packet' => $packetPlatforms->get($entry->source_id),
                 'platform_payment', 'platform_refund' => $entry->fund_platform,
                 default => null,
             },

@@ -4,6 +4,7 @@ use App\Jobs\DispatchDailyCashback;
 use App\Jobs\SyncPromotionRecharges;
 use App\Models\PlatformBinding;
 use App\Points\CashbackSchedule;
+use App\Points\RescuePackets;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -35,6 +36,12 @@ Schedule::command('cashback:dispatch')->everyFiveMinutes()
     ->timezone(CashbackSchedule::TIMEZONE)
     ->when(fn (): bool => ! CashbackSchedule::noon()->isFuture())
     ->withoutOverlapping();
+
+Artisan::command('rescue-packets:dispatch', function (): void {
+    app(RescuePackets::class)->schedule();
+})->purpose('Schedule rescue packet releases');
+
+Schedule::command('rescue-packets:dispatch')->everyMinute()->withoutOverlapping();
 
 Artisan::command('promotion-recharges:dispatch', function (): void {
     PlatformBinding::query()

@@ -21,6 +21,7 @@ use App\Filament\Resources\PlatformBindingAttemptResource;
 use App\Filament\Resources\PixPayoutChannelResource;
 use App\Filament\Resources\PixPayoutResource;
 use App\Filament\Resources\RescueFundClaimResource;
+use App\Filament\Resources\RescuePacketResource;
 use App\Filament\Resources\CashbackSettlementResource;
 use App\Filament\Resources\HelpArticleResource;
 use App\Filament\Resources\MemberCheckinResource;
@@ -85,7 +86,7 @@ class AdminPanelProvider extends PanelProvider
                 MemberCheckinResource::class, BusinessTimezoneResource::class, PlatformFundOrderResource::class,
                 SiteBannerResource::class, AnnouncementResource::class, HelpArticleResource::class,
                 RedPacketRoundResource::class, RedPacketInviteResource::class, PixWithdrawalResource::class,
-                ProtectionTermResource::class, ProtectionClaimResource::class, CashbackSettlementResource::class, RescueFundClaimResource::class,
+                ProtectionTermResource::class, ProtectionClaimResource::class, CashbackSettlementResource::class, RescueFundClaimResource::class, RescuePacketResource::class,
                 PlatformBindingAttemptResource::class,
                 AdminAccountResource::class, AdminRoleResource::class, AdminAccessAuditResource::class,
                 SupportConversationResource::class, SupportFaqResource::class,

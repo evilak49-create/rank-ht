@@ -189,7 +189,7 @@ class RescueFund
         return $account?->id === $binding->platform_account_id ? $account : null;
     }
 
-    private function prepareRegistrationBaseline(PlatformBinding $binding, Platform $platform, ?PlatformAccount $account, bool $persist): PlatformBinding
+    public function prepareRegistrationBaseline(PlatformBinding $binding, Platform $platform, ?PlatformAccount $account, bool $persist): PlatformBinding
     {
         if ($account?->netProfit === null || ! $this->needsRegistrationBaseline($binding)) {
             return $binding;

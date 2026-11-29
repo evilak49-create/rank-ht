@@ -21,7 +21,9 @@ class RescueFundClaimResource extends Resource
 {
     protected static ?string $model = RescueFundClaim::class;
 
-    protected static ?string $pluralModelLabel = '救援管理';
+    protected static ?string $pluralModelLabel = '历史救援金';
+
+    protected static bool $shouldRegisterNavigation = false;
 
     protected static string|\UnitEnum|null $navigationGroup = '平台管理';
 

@@ -81,17 +81,26 @@ class WgPlatformQuery implements PlatformQueryDriver
     {
         $data = $this->signedRequest($config, self::PATH, ['mobilePhone' => $phone]);
         $account = $this->account($data, $config);
-        if ($account === null || $account->id !== $boundId || $account->netProfit !== null) {
+        if ($account === null || $account->id !== $boundId) {
+            return $account;
+        }
+
+        return $this->withRescueProfit($config, $account);
+    }
+
+    public function withRescueProfit(#[SensitiveParameter] array $config, PlatformAccount $account): PlatformAccount
+    {
+        if ($account->netProfit !== null) {
             return $account;
         }
         if (isset($config['net_profit_field'])) {
             throw new PlatformQueryFailure('net_profit_schema');
         }
 
-        $registeredAt = filter_var($data['accountDetailInfo']['registerTime'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $registeredAt = $account->registeredAt?->timestamp;
         $userId = filter_var($account->id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $end = $account->observedAt->toImmutable()->setTimezone(CashbackSchedule::TIMEZONE);
-        if ($registeredAt === false || $userId === false || $registeredAt > $end->timestamp) {
+        if ($registeredAt === null || $userId === false || $registeredAt > $end->timestamp) {
             throw new PlatformQueryFailure('net_profit_schema');
         }
 

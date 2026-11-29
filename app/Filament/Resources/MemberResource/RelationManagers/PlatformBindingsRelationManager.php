@@ -3,10 +3,9 @@
 namespace App\Filament\Resources\MemberResource\RelationManagers;
 
 use App\Filament\Resources\MemberResource;
+use App\Filament\Resources\RescuePacketResource;
 use App\Models\PlatformBinding;
-use App\Points\RescueFund;
 use Filament\Actions\Action;
-use Filament\Facades\Filament;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
@@ -36,10 +35,10 @@ class PlatformBindingsRelationManager extends RelationManager
                 ->url(fn (PlatformBinding $record): string => MemberResource::getUrl('recharges', [
                     'record' => $record->member_id, 'binding' => $record->id,
                 ])),
-            Action::make('rescue_eligibility')->label('救援金资格')->modalSubmitAction(false)
-                ->authorize(fn (): bool => MemberResource::canViewAny() && (Filament::auth()->user()?->hasPermission('points.view') ?? false))
-                ->modalContent(fn (PlatformBinding $record) => view('filament.members.rescue-eligibility', [
-                    'assessment' => app(RescueFund::class)->inspectBinding($record),
+            Action::make('rescue_packets')->label('救援红包')
+                ->visible(fn (): bool => RescuePacketResource::canViewAny())
+                ->url(fn (PlatformBinding $record): string => RescuePacketResource::getUrl('index', [
+                    'filters' => ['binding' => ['id' => (string) $record->id]],
                 ])),
         ]);
     }

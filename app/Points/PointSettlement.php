@@ -22,6 +22,7 @@ class PointSettlement
         private readonly PlatformAdministration $platforms,
         private readonly CashBalance $cash,
         private readonly RegistrationBaseline $registrationBaseline,
+        private readonly RescuePackets $rescuePackets,
     ) {}
 
     public function totals(Member $member, string $bindingId): array
@@ -69,8 +70,11 @@ class PointSettlement
         }
         $account = $this->lookupBoundAccount($binding, $platform);
         $baseline = $this->initialBaseline($binding, $platform, $account);
+        $rule = PointRule::query()->latest('id')->firstOrFail();
+        $preview = $this->quoteValues($binding, $account, pauseOnRegression: false, rule: $rule, baseline: $baseline);
+        $rescue = $preview['rebate_cents'] > 0 ? $this->rescuePackets->capture($binding, $platform, $account) : null;
 
-        DB::transaction(function () use ($binding, $platform, $account, $day, $baseline): void {
+        DB::transaction(function () use ($binding, $platform, $account, $day, $baseline, $rule, $rescue): void {
             $this->lockPlatform($platform);
             $owner = Member::query()->lockForUpdate()->findOrFail($binding->member_id);
             $current = PlatformBinding::query()->lockForUpdate()->findOrFail($binding->id);
@@ -83,12 +87,13 @@ class PointSettlement
             $quote = PointQuote::create([
                 'member_id' => $owner->id, 'platform_id' => $platform->id, 'platform_binding_id' => $current->id,
                 'baseline_version' => $current->baseline_version, 'dispatch_day' => $day,
-                ...$this->quoteValues($current, $account, baseline: $baseline),
+                ...$this->quoteValues($current, $account, rule: $rule, baseline: $baseline),
                 'expires_at' => now(),
             ]);
 
             if ($quote->eligibility === 'eligible') {
                 $this->postCashback($owner, $current, $quote);
+                $this->rescuePackets->generate($current, $platform, $quote, $rescue);
             }
         }, 3);
     }

@@ -32,6 +32,7 @@ class CashBalanceEntryResource extends Resource
     private const SOURCES = [
         'rebate' => '返利',
         'rescue_fund' => '救援金',
+        'rescue_packet' => '救援红包',
         'withdrawal' => '提现冻结',
         'withdrawal_refund' => '提现退回',
         'platform_payment' => '平台兑换支出',
@@ -109,6 +110,8 @@ class CashBalanceEntryResource extends Resource
                 ? CashbackSettlementResource::getUrl('index', ['filters' => ['record' => ['id' => (string) $entry->source_id]]]) : null,
             'rescue_fund' => RescueFundClaimResource::canViewAny()
                 ? RescueFundClaimResource::getUrl('index', ['filters' => ['record' => ['id' => (string) $entry->source_id]]]) : null,
+            'rescue_packet' => RescuePacketResource::canViewAny()
+                ? RescuePacketResource::getUrl('index', ['filters' => ['record' => ['id' => (string) $entry->source_id]]]) : null,
             'checkin' => MemberCheckinResource::canViewAny()
                 ? MemberCheckinResource::getUrl('index', ['search' => (string) $entry->source_id]) : null,
             default => null,

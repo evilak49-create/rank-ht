@@ -7,12 +7,17 @@ use App\Models\AdminRole;
 use App\Models\Member;
 use App\Models\Platform;
 use App\Models\PlatformBinding;
+use App\Models\PointQuote;
 use App\Models\PointRule;
+use App\Models\RescuePacket;
 use App\Models\User;
 use App\Platforms\BindPlatformAccount;
 use App\Platforms\PlatformAdministration;
 use App\Platforms\PlatformQueryClient;
 use App\Points\CashBalance;
+use App\Points\CashbackSchedule;
+use App\Points\PointSettlement;
+use App\Points\RescuePackets;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -30,6 +35,106 @@ class RescueFundTest extends TestCase
     private int $bet = 200_000;
 
     private string|int|null $netProfit = 12_345;
+
+    public function test_daily_packets_use_the_carried_loss_window_and_only_the_triggering_rebate_deposit(): void
+    {
+        [$member, $binding] = $this->scenario();
+        DB::table('rescue_fund_settings')->where('id', 1)->update([
+            'enabled' => false, 'packet_enabled' => true, 'loss_percent_micros' => 50_000_000,
+        ]);
+        $this->travelTo(CashbackSchedule::noon()->addDay()->addMinute());
+        $settlement = app(PointSettlement::class);
+
+        $this->deposit += 50_000;
+        $this->netProfit -= 20_000;
+        $settlement->dispatchDaily($binding->id, CashbackSchedule::noon()->toDateString());
+        $this->assertSame(0, $member->refresh()->available_balance_cents);
+        $this->assertDatabaseCount('rescue_packets', 0);
+
+        $this->travel(1)->days();
+        $this->bet += 50_000;
+        $settlement->dispatchDaily($binding->id, CashbackSchedule::noon()->toDateString());
+        $this->assertSame(500, $member->refresh()->available_balance_cents);
+        $this->assertDatabaseCount('rescue_packets', 0);
+
+        $this->travel(1)->days();
+        $this->deposit += 50_000;
+        $this->bet += 50_000;
+        $this->netProfit -= 30_000;
+        $day = CashbackSchedule::noon()->toDateString();
+        $settlement->dispatchDaily($binding->id, $day);
+        $settlement->dispatchDaily($binding->id, $day);
+        $packet = RescuePacket::query()->sole();
+        $this->assertSame(1_000, $packet->amount_cents);
+        $this->assertSame(100_000, $packet->calculation['deposit_cents']);
+        $this->assertSame(50_000, $packet->calculation['trigger_deposit_cents']);
+        $this->assertSame('50000', $packet->calculation['net_loss_cents']);
+        $this->assertSame($this->deposit, $binding->refresh()->rescue_baseline['deposit_cents']);
+        $this->assertNull($packet->release_at);
+
+        app(RescuePackets::class)->schedule();
+        $this->assertTrue($packet->refresh()->release_at->betweenIncluded(now()->addMinute(), now()->addMinutes(30)));
+        $this->travel(1)->days();
+        $this->deposit += 50_000;
+        $this->bet += 50_000;
+        $this->netProfit -= 25_000;
+        $settlement->dispatchDaily($binding->id, CashbackSchedule::noon()->toDateString());
+        app(RescuePackets::class)->schedule();
+        $this->travel(31)->minutes();
+        $this->getJson('/api/v1/rescue-packets')->assertOk()->assertJsonCount(2, 'pending');
+        $path = "/api/v1/rescue-packets/{$packet->id}/open";
+        $this->postJson($path)->assertOk()->assertJsonPath('data.amount_cents', 1_000);
+        $this->postJson($path)->assertOk()->assertJsonPath('data.amount_cents', 1_000);
+        $this->getJson('/api/v1/rescue-packets')->assertOk()->assertJsonCount(1, 'pending');
+        $this->assertSame($this->deposit, $binding->refresh()->rescue_baseline['deposit_cents']);
+        $this->assertSame(2_500, $member->refresh()->available_balance_cents);
+    }
+
+    public function test_waiting_platform_joins_scheduled_packet_before_release(): void
+    {
+        [$member, $binding] = $this->scenario();
+        DB::table('rescue_fund_settings')->where('id', 1)->update([
+            'enabled' => false, 'packet_enabled' => true, 'loss_percent_micros' => 50_000_000,
+        ]);
+        $otherPlatform = $binding->platform->replicate()->fill(['name' => 'Second platform']);
+        $otherPlatform->save();
+        $otherBinding = $binding->replicate()->fill(['platform_id' => $otherPlatform->id]);
+        $otherBinding->save();
+        $this->travelTo(CashbackSchedule::noon()->addDay()->addMinute());
+        $this->deposit += 50_000;
+        $this->bet += 50_000;
+        $this->netProfit -= 30_000;
+        $day = CashbackSchedule::noon()->toDateString();
+        $settlement = app(PointSettlement::class);
+        $packets = app(RescuePackets::class);
+
+        $settlement->dispatchDaily($binding->id, $day);
+        $packet = RescuePacket::query()->sole();
+        $packets->schedule();
+        $this->assertNull($packet->refresh()->release_at);
+        $this->travel(15)->minutes();
+        $packets->schedule();
+        $firstRelease = $packet->refresh()->release_at;
+        $this->assertTrue($firstRelease->betweenIncluded(now()->addMinute(), now()->addMinutes(30)));
+
+        $settlement->dispatchDaily($otherBinding->id, $day);
+        $packets->schedule();
+        $second = RescuePacket::query()->where('platform_id', $otherPlatform->id)->sole();
+        $this->assertTrue($firstRelease->equalTo($second->release_at));
+        $this->travelTo($firstRelease);
+        $this->assertTrue($packets->markRainSeen($member->refresh(), $packet->id));
+        $this->assertFalse($packets->markRainSeen($member, $second->id));
+        $this->getJson('/api/v1/rescue-packets')->assertOk()->assertJsonCount(2, 'pending');
+
+        $operator = User::factory()->create(['panel_enabled' => true]);
+        $operator->roles()->attach(AdminRole::create(['name' => '救援红包运营', 'permissions' => ['points.view']]));
+        $this->actingAs($operator, 'web')->get('/admin/rescue-packets')->assertOk()->assertSee('待拆')
+            ->assertSee('R$ 10.00')->assertSee('Second platform');
+        $quote = PointQuote::query()->findOrFail($second->point_quote_id);
+        $quote->update(['rebate_cents' => $quote->rebate_cents + 1]);
+        $this->get('/admin/rescue-packets')->assertOk()->assertSee('结算有差异');
+        $this->assertSame(1_000, $second->refresh()->amount_cents);
+    }
 
     public function test_claim_at_the_maximum_wager_multiplier_credits_once_and_starts_a_new_independent_period(): void
     {
@@ -224,11 +329,11 @@ class RescueFundTest extends TestCase
         $this->actingAs($operator, 'web')->get('/admin/rescue-fund-configuration')->assertOk();
 
         Livewire::test(RescueFundConfiguration::class)->set('data', [
-            'enabled' => true, 'max_wager_tier' => '3', 'percent' => '10.25', 'loss_percent' => '25.5',
+            'enabled' => true, 'loss_percent' => '25.5',
         ])->call('save')->assertHasNoErrors();
 
         $this->assertDatabaseHas('rescue_fund_settings', [
-            'id' => 1, 'enabled' => true, 'max_wager_tier_micros' => 3_000_000, 'percent_micros' => 10_250_000, 'loss_percent_micros' => 25_500_000,
+            'id' => 1, 'enabled' => false, 'packet_enabled' => true, 'loss_percent_micros' => 25_500_000,
         ]);
 
         config(['services.platform_query.allowed_hosts' => ['partner.example.test']]);
