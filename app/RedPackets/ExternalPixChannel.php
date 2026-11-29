@@ -187,6 +187,7 @@ class ExternalPixChannel
 
         return match ($data['status'] ?? null) {
             'SUCCESS' => new PixResult('paid', $reference),
+            'PAID' => $order->payout_configuration['driver'] === 'u2cpay' ? new PixResult('paid', $reference) : null,
             'FAILED', 'REJECT' => new PixResult('failed', $reference),
             'TOBE_AUDIT', 'PAYING' => new PixResult('unknown', $reference),
             default => null,

@@ -32,13 +32,14 @@ class ExternalPixPayoutTest extends TestCase
     public static function providers(): array
     {
         return [
-            ['u2cpay', 'merchantId', 'accountNo'],
-            ['4zpay', 'merchantNo', 'account'],
+            ['u2cpay', 'merchantId', 'accountNo', 'SUCCESS'],
+            ['u2cpay', 'merchantId', 'accountNo', 'PAID'],
+            ['4zpay', 'merchantNo', 'account', 'SUCCESS'],
         ];
     }
 
     #[DataProvider('providers')]
-    public function test_approval_submits_once_and_only_a_matching_callback_can_settle(string $driver, string $merchantField, string $accountField): void
+    public function test_approval_submits_once_and_only_a_matching_callback_can_settle(string $driver, string $merchantField, string $accountField, string $status): void
     {
         [$order, $operator, $channel, $config] = $this->fixture($driver);
         $subject = app(PixWithdrawals::class);
@@ -51,7 +52,7 @@ class ExternalPixPayoutTest extends TestCase
         $this->assertArrayNotHasKey('payout_configuration', $order->toArray());
 
         $payload = [$merchantField => 'fixture-merchant', 'merchantOrderNo' => $driver === 'u2cpay' ? $order->payout_number : $order->order_number,
-            'orderNo' => 'provider-ref', 'status' => 'SUCCESS', 'currency' => 'BRL', 'amount' => 400];
+            'orderNo' => 'provider-ref', 'status' => $status, 'currency' => 'BRL', 'amount' => 400];
         Http::fake([
             $config['create'] => Http::response(['success' => true, 'data' => $payload]),
         ])->preventStrayRequests();
