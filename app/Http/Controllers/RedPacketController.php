@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Activities\RecordDateRange;
 use App\Models\RedPacketInvite;
 use App\Models\RedPacketRound;
+use App\Models\RedPacketRule;
+use App\RedPackets\InvitationRewards;
 use App\RedPackets\RedPacketClaims;
 use App\RedPackets\RedPackets;
 use Illuminate\Http\JsonResponse;
@@ -54,7 +56,7 @@ class RedPacketController extends Controller
         ]])->header('Cache-Control', 'private, no-store');
     }
 
-    public function invites(Request $request): JsonResponse
+    public function invites(Request $request, InvitationRewards $invitations): JsonResponse
     {
         $dates = RecordDateRange::fromRequest($request);
         $query = RedPacketInvite::query()->where('red_packet_invites.inviter_id', $request->user()->id)
@@ -64,10 +66,15 @@ class RedPacketController extends Controller
             $dates->apply($query, DB::raw('COALESCE(invitees.created_at, red_packet_invites.created_at)'));
         }
         $list = $query->latest('red_packet_invites.id')->paginate(20)->appends($dates->filters);
+        $eligibleIds = $invitations->eligible(
+            RedPacketInvite::query()->whereKey($list->getCollection()->modelKeys())->whereNull('settled_at'),
+            RedPacketRule::query()->latest('id')->firstOrFail(),
+        )->pluck('id')->flip();
 
         return response()->json($list->through(fn (RedPacketInvite $invite): array => [
             'id' => $invite->id, 'round_id' => $invite->red_packet_round_id,
             'reward_cents' => $invite->reward_cents, 'settled_at' => $invite->settled_at,
+            'eligible' => $invite->settled_at !== null || $eligibleIds->has($invite->id),
             'invitee_phone' => $invite->invitee?->phone,
             'registered_at' => $invite->invitee?->created_at ?? $invite->created_at,
         ]))->header('Cache-Control', 'private, no-store');

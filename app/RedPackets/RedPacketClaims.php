@@ -24,7 +24,7 @@ class RedPacketClaims
 
         return [
             'daily' => ['business_date' => $day, 'reward_cents' => $daily === null ? null : (int) $daily->reward_cents],
-            'pending_invites' => $this->invitations->pending($member)->count(),
+            'pending_invites' => $this->invitations->pending($member, RedPacketRule::query()->latest('id')->firstOrFail())->count(),
         ];
     }
 

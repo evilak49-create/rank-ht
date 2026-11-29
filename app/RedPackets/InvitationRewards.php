@@ -26,15 +26,34 @@ class InvitationRewards
         }, 3);
     }
 
-    public function pending(Member $member): Builder
+    public function eligible(Builder $invites, RedPacketRule $rule): Builder
     {
-        return RedPacketInvite::query()->where('inviter_id', $member->id)->whereNull('settled_at');
+        $needsDeposit = in_array('deposit', $rule->inviteRequirements(), true);
+
+        return $invites->whereHas('invitee.platformBindings', function (Builder $bindings) use ($needsDeposit): void {
+            if ($needsDeposit) {
+                $bindings->whereExists(function ($recharges): void {
+                    $recharges->selectRaw('1')->from('platform_recharges')
+                        ->whereColumn('platform_recharges.platform_binding_id', 'platform_bindings.id')
+                        ->where('platform_recharges.amount_cents', '>', 0)
+                        ->whereColumn('platform_recharges.recharged_at', '>', 'platform_bindings.created_at');
+                });
+            }
+        });
+    }
+
+    public function pending(Member $member, RedPacketRule $rule): Builder
+    {
+        return $this->eligible(
+            RedPacketInvite::query()->where('inviter_id', $member->id)->whereNull('settled_at'),
+            $rule,
+        );
     }
 
     // The caller holds the member and active round locks.
     public function claim(Member $member, RedPacketRound $round, RedPacketRule $rule): int
     {
-        $invite = $this->pending($member)->oldest('id')->lockForUpdate()->first();
+        $invite = $this->pending($member, $rule)->oldest('id')->lockForUpdate()->first();
         abort_if($invite === null, 409, '当前没有待拆邀请红包。');
 
         $remaining = $round->threshold_cents - $round->balance_cents;

@@ -10,6 +10,7 @@ use App\Points\PointRules;
 use App\RedPackets\RedPackets;
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\RichEditor;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -109,6 +110,18 @@ class RedPacketRoundResource extends Resource
     public static function getPages(): array
     {
         return ['index' => ListRedPacketRounds::route('/')];
+    }
+
+    public static function inviteRequirementsAction(): Action
+    {
+        return Action::make('configure_invite_requirements')->label('设置有效下级')
+            ->authorize(fn (): bool => self::allowed('red-packets.manage'))
+            ->fillForm(fn (): array => ['requirements' => RedPacketRule::query()->latest('id')->firstOrFail()->inviteRequirements()])
+            ->schema([CheckboxList::make('requirements')->label('有效下级')->options(RedPacketRule::INVITE_REQUIREMENTS)
+                ->required()->minItems(1)->helperText('须满足所有勾选条件。存款以绑定后实际入账为准。')])
+            ->action(fn (Action $action, array $data) => ActionForm::submit($action,
+                fn () => app(RedPackets::class)->saveInviteRequirements($data['requirements'], Filament::auth()->user())))
+            ->successNotificationTitle('已保存有效下级条件');
     }
 
     public static function pageCopyAction(): Action

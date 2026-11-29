@@ -8,6 +8,7 @@ use App\Models\RedPacketRule;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HtmlSanitizer\HtmlSanitizer;
 use Symfony\Component\HtmlSanitizer\HtmlSanitizerConfig;
@@ -133,6 +134,17 @@ class RedPackets
         return $this->version(['daily_min_cents' => $minimum, 'daily_max_cents' => $maximum], $operator);
     }
 
+    public function saveInviteRequirements(array $requirements, User $operator): RedPacketRule
+    {
+        abort_unless($operator->hasPermission('red-packets.manage'), 403);
+        $values = Validator::make(['requirements' => $requirements], [
+            'requirements' => ['required', 'array', 'list', 'min:1', 'max:2'],
+            'requirements.*' => ['required', 'string', 'distinct', Rule::in(array_keys(RedPacketRule::INVITE_REQUIREMENTS))],
+        ])->validate();
+
+        return $this->version(['invite_requirements' => $values['requirements']], $operator);
+    }
+
     public function pageCopy(): array
     {
         $active = RedPacketRule::query()->latest('id')->firstOrFail();
@@ -181,7 +193,7 @@ class RedPackets
             $active = RedPacketRule::query()->latest('id')->lockForUpdate()->firstOrFail();
 
             return RedPacketRule::create($changes + ['user_id' => $operator->id]
-                + $active->only(['threshold_cents', 'page_copy', 'ratio_bps', 'daily_min_cents', 'daily_max_cents']));
+                + $active->only(['threshold_cents', 'page_copy', 'ratio_bps', 'daily_min_cents', 'daily_max_cents', 'invite_requirements']));
         }, 3);
     }
 
