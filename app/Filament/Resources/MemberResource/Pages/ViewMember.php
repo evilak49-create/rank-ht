@@ -18,6 +18,11 @@ class ViewMember extends ViewRecord
 
     protected function getHeaderActions(): array
     {
-        return [MemberResource::cashLedgerAction(), MemberResource::bindingHistoryAction(), ...MemberResource::memberActions()];
+        return [
+            MemberResource::adjustCashAction()->color('primary'),
+            MemberResource::cashLedgerAction(),
+            MemberResource::bindingHistoryAction(),
+            ...MemberResource::memberActions(),
+        ];
     }
 }

@@ -50,7 +50,7 @@ class MemberOperationsTest extends TestCase
     }
 
 
-    public function test_operator_can_adjust_available_cash_once_and_see_masked_account(): void
+    public function test_operator_can_adjust_available_cash_once_and_see_full_cpf(): void
     {
         $operator = User::factory()->create(['panel_enabled' => true]);
         $operator->roles()->attach(AdminRole::create(['name' => '运营', 'permissions' => ['members.view', 'members.adjust-cash']]));
@@ -67,11 +67,17 @@ class MemberOperationsTest extends TestCase
         $this->assertDatabaseHas('admin_audits', ['member_id' => $member->id, 'user_id' => $operator->id, 'action' => 'member.cash_adjusted']);
         $this->assertSame(800, $member->refresh()->held_balance_cents);
         $this->actingAs($operator, 'web')->get("/admin/members/{$member->id}")->assertOk()
-            ->assertSee('收款账户')->assertDontSee('52998224725');
+            ->assertSee('收款账户')->assertSee('52998224725')->assertSee('调整资金');
         Livewire::test(ViewMember::class, ['record' => $member->id])
             ->callAction('adjust_cash', data: ['amount_cents' => '1,25', 'direction' => 'credit', 'reason' => '补发现金'])
-            ->assertHasNoActionErrors();
+            ->assertHasNoActionErrors()
+            ->assertSee('R$ 4.25');
         $this->assertSame(425, $member->refresh()->available_balance_cents);
+
+        $operator->roles()->sync([AdminRole::create(['name' => '只读运营', 'permissions' => ['members.view']])->id]);
+        $this->actingAs($operator->fresh(), 'web');
+        Livewire::test(ViewMember::class, ['record' => $member->id])
+            ->assertActionHidden('adjust_cash');
     }
 
     public function test_guest_uses_sms_reset_under_cloudflare_registration_mode(): void

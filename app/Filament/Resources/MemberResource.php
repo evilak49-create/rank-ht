@@ -10,7 +10,6 @@ use App\Members\MemberAdministration;
 use App\Models\Member;
 use App\Models\User;
 use App\Points\PointRules;
-use App\RedPackets\Cpf;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\ViewAction;
@@ -92,6 +91,7 @@ class MemberResource extends Resource
                 ViewAction::make()->label('会员详情'),
                 self::cashLedgerAction(),
                 ActionGroup::make([
+                    self::adjustCashAction(),
                     ...self::memberActions(),
                 ])->label('操作')->button()->color('gray'),
             ]);
@@ -130,7 +130,7 @@ class MemberResource extends Resource
             ])->columns(2),
             Section::make('Pix 收款账户')->schema([
                 TextEntry::make('pix_status')->label('绑定状态')->state(fn (Member $record): string => filled($record->pix_cpf) ? '已绑定' : '未绑定'),
-                TextEntry::make('masked_pix_cpf')->label('CPF')->state(fn (Member $record): ?string => Cpf::mask($record->pix_cpf))->placeholder('—'),
+                TextEntry::make('pix_cpf')->label('CPF')->placeholder('—'),
             ])->columns(2),
         ]);
     }
@@ -138,7 +138,7 @@ class MemberResource extends Resource
     public static function memberActions(): array
     {
         return [
-            self::changePhoneAction(), self::resetPasswordAction(), self::adjustCashAction(),
+            self::changePhoneAction(), self::resetPasswordAction(),
             self::statusAction(true), self::statusAction(false),
         ];
     }
@@ -194,9 +194,9 @@ class MemberResource extends Resource
             ->action(fn (Member $record, array $data) => app(MemberAdministration::class)->resetPassword($record, $data, self::operator()));
     }
 
-    private static function adjustCashAction(): Action
+    public static function adjustCashAction(): Action
     {
-        return Action::make('adjust_cash')->label('调整余额')->requiresConfirmation()
+        return Action::make('adjust_cash')->label('调整资金')->requiresConfirmation()
             ->authorize(fn (): bool => self::hasPermission(MemberAdministration::ADJUST_CASH))
             ->modalDescription(fn (Member $record): string => '当前可用余额：'.self::money($record->available_balance_cents).'。确认后余额立即生效。')
             ->schema([
@@ -220,6 +220,7 @@ class MemberResource extends Resource
             ->action(function (Action $action, Member $record, array $data): void {
                 $data['amount_cents'] = self::adjustmentCents($data['amount_cents']);
                 ActionForm::submit($action, fn () => app(MemberAdministration::class)->adjustCash($record, $data, self::operator()));
+                $record->refresh();
             });
     }
 
