@@ -47,6 +47,46 @@ class WgPlatformQueryTest extends TestCase
         return [['manual'], ['callback'], ['poll']];
     }
 
+    public static function accountNames(): array
+    {
+        return [['65993595451'], ['Player42']];
+    }
+
+    #[DataProvider('accountNames')]
+    public function test_manual_binding_and_totals_support_wg_login_names(string $name): void
+    {
+        $member = Member::create(['phone' => '11912345678', 'password' => 'member-password', 'phone_verified_at' => now()]);
+        $platform = Platform::create(['name' => '777IP', 'promotion_url' => 'https://example.test/register', 'rating' => 5, 'network' => 'wg']);
+        $platform->forceFill([
+            'active_query_revision' => 1,
+            'active_query' => PlatformNetwork::Wg->queryDriver()->validateConfiguration($this->configuration()),
+        ])->save();
+        $usernameQueries = 0;
+        Http::fake([self::ENDPOINT => function (Request $request) use ($member, $name, &$usernameQueries) {
+            $filter = json_decode(openssl_decrypt(base64_decode($request['reqData']), 'aes-128-ecb', self::KEY, OPENSSL_RAW_DATA), true);
+            if (isset($filter['mobilePhone'])) {
+                return Http::response(['code' => 111100194, 'success' => false]);
+            }
+            $this->assertSame($name, $filter['username']);
+            $usernameQueries++;
+            $data = ['result' => 0, 'accountDetailInfo' => [
+                'userIdx' => 4000000001, 'siteCode' => '0025', 'registerTime' => now()->subDay()->timestamp,
+                'totalPayAmount' => '123.45', 'validBet' => '456.78', 'phone' => $member->phone,
+            ]];
+
+            return Http::response(['code' => 0, 'success' => true, 'data' => base64_encode(
+                openssl_encrypt(json_encode($data, JSON_THROW_ON_ERROR), 'aes-128-ecb', self::KEY, OPENSSL_RAW_DATA),
+            )]);
+        }]);
+        $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
+        $id = $this->postJson("/api/v1/platforms/{$platform->id}/binding", ['phone' => $name])
+            ->assertCreated()->assertJsonPath('data.platform_account_id', $name)->json('data.id');
+        $this->getJson("/api/v1/platform-bindings/{$id}/totals")->assertOk()
+            ->assertJsonPath('data.total_deposit_cents', '12345');
+        $this->assertDatabaseHas('platform_bindings', ['id' => $id, 'query_phone' => '']);
+        $this->assertSame(2, $usernameQueries);
+    }
+
     #[DataProvider('bindingMethods')]
     public function test_wg_can_bind_an_account_registered_before_the_member(string $method): void
     {

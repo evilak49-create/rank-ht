@@ -183,7 +183,7 @@ class RescueFund
     {
         $driver = $platform->network->queryDriver();
         $account = $driver instanceof WgPlatformQuery
-            ? $driver->lookupForRescue($platform->active_query, $binding->query_phone, $binding->platform_account_id)
+            ? $driver->lookupForRescue($platform->active_query, $binding->query_phone, $binding->platform_account_id, $binding->accountName())
             : $driver->lookup($platform->active_query, $binding->query_phone);
 
         return $account?->id === $binding->platform_account_id ? $account : null;

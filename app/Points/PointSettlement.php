@@ -194,7 +194,10 @@ class PointSettlement
     private function lookupBoundAccount(PlatformBinding $binding, Platform $platform): PlatformAccount
     {
         try {
-            $account = $platform->network->queryDriver()->lookup($platform->active_query, $binding->query_phone);
+            $driver = $platform->network->queryDriver();
+            $account = $driver instanceof \App\Platforms\WgPlatformQuery
+                ? $driver->lookupAccount($platform->active_query, $binding->accountName(), $binding->query_phone, $binding->platform_account_id)
+                : $driver->lookup($platform->active_query, $binding->query_phone);
         } catch (PlatformQueryFailure $failure) {
             $this->platforms->recordQueryOutcome($platform, $failure->kind);
             abort($failure->kind === 'ambiguous' ? 409 : 503, $failure->getMessage());

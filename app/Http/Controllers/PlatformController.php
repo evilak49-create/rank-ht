@@ -13,6 +13,7 @@ use App\Models\PlatformBinding;
 use App\Models\PlatformBindingAttempt;
 use App\Models\PointRule;
 use App\Platforms\BindPlatformAccount;
+use App\Platforms\PlatformNetwork;
 use App\Platforms\PlatformParticipation;
 use App\Platforms\PlatformRecharges;
 use App\Points\PlatformRebateTiers;
@@ -192,8 +193,9 @@ class PlatformController extends Controller
 
     public function sendCode(Request $request, string $platform, BindPlatformAccount $binding): JsonResponse
     {
-        $data = $this->validatePhone($request);
-        $binding->sendCode($request->user(), Platform::query()->available()->findOrFail($platform), $data['phone']);
+        $active = Platform::query()->available()->findOrFail($platform);
+        $data = $this->validateBindingAccount($request, $active);
+        $binding->sendCode($request->user(), $active, $data['phone']);
 
         return response()->json(['status' => 'accepted'], 202);
     }
@@ -204,7 +206,7 @@ class PlatformController extends Controller
     ): JsonResponse {
         $mode = $verification->mode();
         $activePlatform = Platform::query()->available()->findOrFail($platform);
-        $data = $this->validatePhone($request, match ($mode) {
+        $data = $this->validateBindingAccount($request, $activePlatform, match ($mode) {
             'sms' => ['code' => 'nullable|digits:6'],
             'cloudflare' => TurnstileVerification::RULES,
             default => ImageCaptcha::RULES,
@@ -233,8 +235,11 @@ class PlatformController extends Controller
         return response()->json(['data' => $this->bindingData($record)], 201);
     }
 
-    private function validatePhone(Request $request, array $verificationRules = []): array
+    private function validateBindingAccount(Request $request, Platform $platform, array $verificationRules = []): array
     {
+        if ($platform->network === PlatformNetwork::Wg) {
+            return $request->validate(['phone' => ['required', 'string', 'max:40', 'not_regex:/[\p{Cc}]/u'], ...$verificationRules]);
+        }
         $request->merge(['phone' => MemberPhone::normalize($request->input('phone'))]);
 
         return $request->validate([

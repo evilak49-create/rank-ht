@@ -14,6 +14,7 @@ final readonly class PlatformAccount
         public ?PlatformNetProfit $netProfit = null,
         public ?CarbonInterface $registeredAt = null,
         public ?CarbonInterface $firstDepositAt = null,
+        public ?string $phone = null,
     ) {}
 
     public function rescueSnapshot(): ?array

@@ -77,10 +77,19 @@ class WgPlatformQuery implements PlatformQueryDriver
         return $this->query($config, ['mobilePhone' => $phone]);
     }
 
-    public function lookupForRescue(#[SensitiveParameter] array $config, string $phone, string $boundId): ?PlatformAccount
+    public function lookupAccount(#[SensitiveParameter] array $config, string $name, string $phone, ?string $expectedId = null): ?PlatformAccount
     {
-        $data = $this->signedRequest($config, self::PATH, ['mobilePhone' => $phone]);
-        $account = $this->account($data, $config);
+        $account = $phone === '' ? null : $this->lookup($config, $phone);
+        if ($account !== null && ($expectedId === null || $account->id === $expectedId)) {
+            return $account;
+        }
+
+        return $this->query($config, ['username' => $name]);
+    }
+
+    public function lookupForRescue(#[SensitiveParameter] array $config, string $phone, string $boundId, ?string $name = null): ?PlatformAccount
+    {
+        $account = $this->lookupAccount($config, $name ?? $phone, $phone, $boundId);
         if ($account === null || $account->id !== $boundId) {
             return $account;
         }
@@ -326,7 +335,15 @@ class WgPlatformQuery implements PlatformQueryDriver
 
     private function query(#[SensitiveParameter] array $config, array $filter, ?Closure $onResponse = null): ?PlatformAccount
     {
-        return $this->account($this->signedRequest($config, self::PATH, $filter, $onResponse), $config);
+        try {
+            return $this->account($this->signedRequest($config, self::PATH, $filter, $onResponse), $config, $filter['mobilePhone'] ?? null);
+        } catch (PlatformQueryFailure $failure) {
+            if ($failure->kind === 'not_found') {
+                return null;
+            }
+
+            throw $failure;
+        }
     }
 
     private function signedRequest(#[SensitiveParameter] array $config, string $path, array $filter, ?Closure $onResponse = null): array
@@ -391,6 +408,9 @@ class WgPlatformQuery implements PlatformQueryDriver
         $envelope = $this->json($response);
         $code = $envelope['code'] ?? null;
         if (is_int($code) || is_string($code)) {
+            if ((string) $code === '111100194') {
+                throw new PlatformQueryFailure('not_found');
+            }
             if (in_array((string) $code, ['16001004', '1116001004'], true)) {
                 throw new PlatformQueryFailure('ip_not_allowed');
             }
@@ -414,7 +434,7 @@ class WgPlatformQuery implements PlatformQueryDriver
         return $this->json($plain);
     }
 
-    private function account(#[SensitiveParameter] array $data, #[SensitiveParameter] array $config): ?PlatformAccount
+    private function account(#[SensitiveParameter] array $data, #[SensitiveParameter] array $config, ?string $lookupPhone = null): ?PlatformAccount
     {
         $siteCode = $config['site_code'];
         if (array_key_exists('accountDetailInfo', $data)) {
@@ -434,7 +454,8 @@ class WgPlatformQuery implements PlatformQueryDriver
                 'validBet' => $detail['validBet'] ?? null,
                 'registerTime' => $detail['registerTime'] ?? null,
                 'firstPayTime' => $detail['firstPayTime'] ?? null,
-            ], $siteCode, $profit);
+                'phone' => $detail['phone'] ?? null,
+            ], $siteCode, $profit, $lookupPhone);
         }
 
         if (! in_array($data['result'] ?? 0, [0, '0'], true)) {
@@ -459,10 +480,10 @@ class WgPlatformQuery implements PlatformQueryDriver
 
         $profit = PlatformNetProfit::fromAccountRow($rows[0], $config, ['wg-list', $config['endpoint'], $siteCode]);
 
-        return $this->accountFromRow(['siteCode' => $rows[0]['siteCode'] ?? $siteCode] + $rows[0], $siteCode, $profit);
+        return $this->accountFromRow(['siteCode' => $rows[0]['siteCode'] ?? $siteCode] + $rows[0], $siteCode, $profit, $lookupPhone);
     }
 
-    private function accountFromRow(#[SensitiveParameter] array $row, string $siteCode, ?PlatformNetProfit $profit): PlatformAccount
+    private function accountFromRow(#[SensitiveParameter] array $row, string $siteCode, ?PlatformNetProfit $profit, ?string $lookupPhone): PlatformAccount
     {
         $id = $row['useridx'] ?? null;
         $reportedSite = $row['siteCode'] ?? null;
@@ -472,8 +493,10 @@ class WgPlatformQuery implements PlatformQueryDriver
             throw new PlatformQueryFailure('schema');
         }
 
+        $phone = MemberPhone::normalize($row['phone'] ?? null);
         return new PlatformAccount((string) $id, $this->cents($row['totalDeposit'] ?? null), $this->cents($row['validBet'] ?? null), now()->utc(), $profit,
-            $this->accountTime($row['registerTime'] ?? null), $this->accountTime($row['firstPayTime'] ?? null));
+            $this->accountTime($row['registerTime'] ?? null), $this->accountTime($row['firstPayTime'] ?? null),
+            preg_match(substr(MemberPhone::RULE, strlen('regex:')), $phone) ? $phone : $lookupPhone);
     }
 
     private function accountTime(mixed $value): ?CarbonImmutable
