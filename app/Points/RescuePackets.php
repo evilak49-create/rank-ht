@@ -40,7 +40,7 @@ class RescuePackets
 
         $original = $binding->rescue_baseline;
         $start = $original;
-        if (! RescuePacket::query()->where('platform_binding_id', $binding->id)->exists()) {
+        if (! RescuePacket::query()->where('platform_binding_id', $binding->id)->whereNull('calculation->manual_batch')->exists()) {
             try {
                 $start = $this->legacy->prepareRegistrationBaseline($binding, $platform, $account, persist: false)->rescue_baseline;
             } catch (PlatformQueryFailure) {
@@ -64,7 +64,7 @@ class RescuePackets
         if ((clone $issued)->where('business_day', $quote->dispatch_day)->exists()) {
             return;
         }
-        $last = $issued->where('platform_binding_id', $binding->id)->latest('id')->first();
+        $last = $issued->where('platform_binding_id', $binding->id)->whereNull('calculation->manual_batch')->latest('id')->first();
         $end = $snapshots['end'];
         $initial = $binding->rescue_baseline === $snapshots['original'] ? $snapshots['start'] : $binding->rescue_baseline;
         $start = $last?->calculation['end'] ?? $initial;

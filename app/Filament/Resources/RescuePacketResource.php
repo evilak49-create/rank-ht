@@ -49,7 +49,11 @@ class RescuePacketResource extends Resource
                 })->badge(),
                 TextColumn::make('release_at')->label('派发时间')->dateTime()->sortable(),
                 TextColumn::make('opened_at')->label('入账时间')->dateTime()->sortable(),
-                TextColumn::make('recalculation')->label('返利复核')->state(fn (RescuePacket $record) => self::changed($record) ? '结算有差异' : '一致'),
+                TextColumn::make('recalculation')->label('返利复核')->state(fn (RescuePacket $record) => match (true) {
+                    isset($record->calculation['manual_batch']) => '手工补发',
+                    self::changed($record) => '结算有差异',
+                    default => '一致',
+                }),
             ])->filters([
                 Filter::make('record')->label('红包编号')->schema([TextInput::make('id')->label('红包编号')->integer()])
                     ->query(fn (Builder $query, array $data) => $query->when(filled($data['id'] ?? null), fn (Builder $q) => $q->whereKey((int) $data['id']))),
