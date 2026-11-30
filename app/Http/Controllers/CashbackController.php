@@ -31,7 +31,7 @@ class CashbackController extends Controller
 
         return $this->response([
             'data' => [...$this->platformData($record), ...Arr::only($settlement->preview($record), [
-                'current_cents', 'estimated_cents', 'rebate_percent', 'max_rebate_percent', 'observed_at',
+                'current_cents', 'estimated_cents', 'eligibility', 'rebate_percent', 'max_rebate_percent', 'observed_at',
                 'observed_deposit_cents', 'observed_valid_bet_cents', 'deposit_cents', 'valid_bet_cents',
                 'matched_rebate_wager_multiplier',
                 'estimated_wager_multiplier', 'estimated_rebate_percent',

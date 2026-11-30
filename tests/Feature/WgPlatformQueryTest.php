@@ -52,6 +52,60 @@ class WgPlatformQueryTest extends TestCase
         return [['65993595451'], ['Player42']];
     }
 
+    public function test_cashback_uses_recent_bound_snapshot_when_wg_no_longer_returns_older_orders(): void
+    {
+        $this->travelTo(now()->utc()->setDate(2026, 11, 30)->setTime(13, 30));
+        $member = Member::create(['phone' => '11912345678', 'password' => 'member-password']);
+        $platform = Platform::create(['name' => '777IP', 'promotion_url' => 'https://example.test/register', 'rating' => 5, 'network' => 'wg']);
+        $platform->forceFill(['active_query_revision' => 1,
+            'active_query' => PlatformNetwork::Wg->queryDriver()->validateConfiguration($this->configuration()),
+        ])->save();
+        $this->travel(10)->minutes();
+        $binding = PlatformBinding::create([
+            'member_id' => $member->id, 'platform_id' => $platform->id, 'platform_account_id' => '4000000001',
+            'account_name' => 'Player42', 'query_phone' => '', 'baseline_deposit_cents' => 5000,
+            'baseline_valid_bet_cents' => 15000, 'baseline_observed_at' => now(),
+        ]);
+        $fmt = fn (array $data) => Http::response(['code' => 0, 'success' => true, 'data' => base64_encode(
+            openssl_encrypt(json_encode($data, JSON_THROW_ON_ERROR), 'aes-128-ecb', self::KEY, OPENSSL_RAW_DATA),
+        )]);
+        $paidAt = now()->subMinutes(2)->timestamp;
+        $settledAt = now()->subMinutes(2)->setTimezone('Asia/Shanghai')->toDateTimeString();
+        Http::fake([
+            self::ENDPOINT => fn () => $fmt(['result' => 0, 'accountDetailInfo' => [
+                'userIdx' => 4000000001, 'siteCode' => '0025', 'totalPayAmount' => '50', 'validBet' => '150',
+                'registerTime' => now()->subMonths(4)->timestamp, 'firstPayTime' => now()->subMonths(4)->timestamp,
+            ]]),
+            'https://wg.example.test/api/foreign/openApi/proxy/user/finance/payOrder/queryByUser' => function (Request $request) use ($fmt, $member, $paidAt) {
+                $filter = json_decode(openssl_decrypt(base64_decode($request['reqData']), 'aes-128-ecb', self::KEY, OPENSSL_RAW_DATA), true)['condition'];
+                $rows = $filter['startSuccessTime'] === $member->created_at->timestamp ? [[
+                    'username' => 4000000001, 'orderNo' => 'recent', 'orderStatus' => 2, 'amount' => '30',
+                    'payCurrency' => 'BRL', 'notifyTime' => $paidAt,
+                ]] : [];
+                return $fmt(['result' => 0, 'list' => $rows, 'total' => count($rows)]);
+            },
+            'https://wg.example.test/api/foreign/openApi/site/user/betRecords/queryAccountBetRecord' => function (Request $request) use ($fmt, $member, $settledAt) {
+                $filter = json_decode(openssl_decrypt(base64_decode($request['reqData']), 'aes-128-ecb', self::KEY, OPENSSL_RAW_DATA), true);
+                $rows = $filter['startTime'] === $member->created_at->getTimestampMs() ? [[
+                    'account' => '4000000001', 'currency' => 'BRL', 'settleStatus' => 2, 'settleTime' => $settledAt,
+                    'netProfit' => 0, 'validBet' => '40',
+                ]] : [];
+                return $fmt(['ownerBetRecordDTOList' => $rows, 'currentPage' => 1, 'total' => count($rows)]);
+            },
+        ]);
+        $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
+        $path = "/api/v1/cashback/{$binding->id}";
+        $this->getJson($path)->assertOk()->assertJsonPath('data.observed_deposit_cents', 5000)
+            ->assertJsonPath('data.deposit_cents', 3000)->assertJsonPath('data.valid_bet_cents', 4000);
+        $this->travel(31)->days();
+        $this->getJson($path)->assertOk()->assertJsonPath('data.deposit_cents', 3000);
+        Http::assertSentCount(4);
+        $binding->forceFill(['cashback_registration_baseline' => null])->save();
+        $this->travel(3)->minutes();
+        $this->getJson($path)->assertOk()->assertJsonPath('data.observed_deposit_cents', 5000)
+            ->assertJsonPath('data.eligibility', 'history_unavailable')->assertJsonPath('data.current_cents', null);
+    }
+
     #[DataProvider('accountNames')]
     public function test_manual_binding_and_totals_support_wg_login_names(string $name): void
     {

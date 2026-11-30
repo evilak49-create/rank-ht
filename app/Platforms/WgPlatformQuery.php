@@ -137,9 +137,14 @@ class WgPlatformQuery implements PlatformQueryDriver
         if ($from === null || $from->gt($boundAt)) {
             throw new PlatformQueryFailure('net_profit_schema');
         }
+        return $this->settledTotals($config, $account, $from, $boundAt);
+    }
+
+    public function settledTotals(#[SensitiveParameter] array $config, PlatformAccount $account, CarbonImmutable $from, CarbonImmutable $until): array
+    {
         $profit = BigDecimal::zero();
         $bet = BigDecimal::zero();
-        $untilMs = $boundAt->getTimestampMs();
+        $untilMs = $until->getTimestampMs();
         for ($fromMs = $from->getTimestampMs(); $fromMs < $untilMs; $fromMs = $endMs + 1) {
             $endMs = min($untilMs - 1, $fromMs + 30 * 86_400_000 - 1);
             for ($page = 1, $seen = 0; ; $page++) {
@@ -166,7 +171,8 @@ class WgPlatformQuery implements PlatformQueryDriver
                     if (! is_string($settledAt) || ! preg_match('/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $settledAt)) {
                         throw new PlatformQueryFailure('net_profit_schema');
                     }
-                    if (CarbonImmutable::parse($settledAt, 'Asia/Shanghai')->lt($boundAt)) {
+                    $settled = CarbonImmutable::parse($settledAt, 'Asia/Shanghai');
+                    if ($settled->gte($from) && $settled->lt($until)) {
                         $profit = $profit->plus($this->reportAmount($row['netProfit'] ?? null));
                         $bet = $bet->plus($this->reportAmount($row['validBet'] ?? null));
                     }
@@ -291,6 +297,27 @@ class WgPlatformQuery implements PlatformQueryDriver
         int $page,
     ): PlatformRechargePage {
         return $this->queryRecharges($config, $providerUserId, $start, $end, $page);
+    }
+
+    public function recentDepositTotal(#[SensitiveParameter] array $config, PlatformAccount $account, CarbonImmutable $from, CarbonImmutable $until): int
+    {
+        $total = 0;
+        $seen = [];
+        for ($page = 1; $page <= 50; $page++) {
+            $result = $this->queryRecharges($config, $account->id, $from, $until, $page);
+            foreach ($result->records as $record) {
+                if (isset($seen[$record['external_id']]) || ! $record['recharged_at']->betweenIncluded($from, $until)) {
+                    throw new PlatformQueryFailure('registration_history');
+                }
+                $seen[$record['external_id']] = true;
+                $total += $record['amount_cents'];
+            }
+            if ($page * PlatformRechargePage::SIZE >= $result->total) {
+                return $total;
+            }
+        }
+
+        throw new PlatformQueryFailure('registration_history');
     }
 
     private function queryRecharges(

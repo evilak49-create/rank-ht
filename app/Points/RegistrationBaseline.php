@@ -7,6 +7,7 @@ use App\Models\PlatformBinding;
 use App\Platforms\PlatformAccount;
 use App\Platforms\PlatformQueryFailure;
 use App\Platforms\WgPlatformQuery;
+use Carbon\CarbonImmutable;
 
 class RegistrationBaseline
 {
@@ -46,6 +47,13 @@ class RegistrationBaseline
             throw new PlatformQueryFailure('registration_history');
         }
 
+        if (! $rescue && $providerRegisteredAt->lt($account->observedAt->copy()->subDays(30))) {
+            $reconstructed = $this->cashbackFromRecentBinding($binding, $platform, $driver, $account, $registeredAt);
+            if ($reconstructed !== null) {
+                return $reconstructed + $baseline;
+            }
+        }
+
         $prior = $driver->totalsAtBinding($platform->active_query, $account, $registeredAt);
         $deposit = $driver->depositBefore($platform->active_query, $account, $registeredAt);
         if ($prior['valid_bet_cents'] < 0 || $prior['valid_bet_cents'] > $account->validBetCents) {
@@ -53,5 +61,40 @@ class RegistrationBaseline
         }
 
         return $prior + ['deposit_cents' => $deposit] + $baseline;
+    }
+
+    private function cashbackFromRecentBinding(
+        PlatformBinding $binding, Platform $platform, WgPlatformQuery $driver, PlatformAccount $account, CarbonImmutable $registeredAt,
+    ): ?array {
+        $boundAt = $binding->baseline_observed_at->toImmutable();
+        $config = $platform->active_query;
+        $source = hash('sha256', json_encode([
+            $config['endpoint'], $config['site_code'], $account->id, $registeredAt->toISOString(), $boundAt->toISOString(),
+            $binding->baseline_deposit_cents, $binding->baseline_valid_bet_cents,
+        ], JSON_THROW_ON_ERROR));
+        $existing = $binding->cashback_registration_baseline;
+        if (($existing['source'] ?? null) === $source) {
+            return $existing;
+        }
+        if ($registeredAt->gt($boundAt) || $boundAt->gt($account->observedAt)
+            || $registeredAt->lt($account->observedAt->copy()->subDays(29))) {
+            return null;
+        }
+
+        // Subtract the verified registration-to-binding records from the original binding snapshot.
+        $deposit = $driver->recentDepositTotal($config, $account, $registeredAt, $boundAt);
+        $bets = $driver->settledTotals($config, $account, $registeredAt, $boundAt->addMillisecond());
+        $value = [
+            'source' => $source,
+            'deposit_cents' => $binding->baseline_deposit_cents - $deposit,
+            'valid_bet_cents' => $binding->baseline_valid_bet_cents - $bets['valid_bet_cents'],
+        ];
+        if ($bets['valid_bet_cents'] < 0 || $value['deposit_cents'] < 0 || $value['valid_bet_cents'] < 0) {
+            throw new PlatformQueryFailure('registration_history');
+        }
+        PlatformBinding::query()->whereKey($binding->id)->where('baseline_version', 1)
+            ->update(['cashback_registration_baseline' => json_encode($value, JSON_THROW_ON_ERROR)]);
+
+        return $value;
     }
 }

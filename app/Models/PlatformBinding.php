@@ -27,6 +27,7 @@ class PlatformBinding extends Model
             'baseline_valid_bet_cents' => 'integer', 'baseline_version' => 'integer',
             'point_remainder' => 'integer', 'rebate_remainder' => 'integer', 'settlement_paused_at' => 'datetime',
             'rescue_baseline' => 'array',
+            'cashback_registration_baseline' => 'array',
         ];
     }
 

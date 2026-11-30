@@ -9,10 +9,13 @@ use App\Models\PointQuote;
 use App\Models\PointRule;
 use App\Platforms\PlatformAccount;
 use App\Platforms\PlatformAdministration;
+use App\Platforms\PlatformNetwork;
 use App\Platforms\PlatformQueryFailure;
+use App\Platforms\WgPlatformQuery;
 use Brick\Math\BigInteger;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class PointSettlement
 {
@@ -43,7 +46,22 @@ class PointSettlement
         return Cache::remember("cashback-preview:registration:{$binding->id}:{$binding->baseline_version}:{$rule->id}", 120, function () use ($binding, $rule): array {
             $platform = Platform::query()->available()->findOrFail($binding->platform_id);
             $account = $this->lookupBoundAccount($binding, $platform);
-            $baseline = $this->initialBaseline($binding, $platform, $account);
+            try {
+                $baseline = $this->initialBaseline($binding, $platform, $account);
+            } catch (HttpExceptionInterface $exception) {
+                if ($exception->getStatusCode() !== 503 || $platform->network !== PlatformNetwork::Wg) {
+                    throw $exception;
+                }
+
+                return [
+                    'eligibility' => 'history_unavailable',
+                    'current_cents' => null,
+                    'estimated_cents' => null,
+                    'observed_at' => $account->observedAt->toISOString(),
+                    'observed_deposit_cents' => $account->depositCents,
+                    'observed_valid_bet_cents' => $account->validBetCents,
+                ];
+            }
             $values = $this->quoteValues($binding, $account, pauseOnRegression: false, rule: $rule, baseline: $baseline);
 
             return [
@@ -195,7 +213,7 @@ class PointSettlement
     {
         try {
             $driver = $platform->network->queryDriver();
-            $account = $driver instanceof \App\Platforms\WgPlatformQuery
+            $account = $driver instanceof WgPlatformQuery
                 ? $driver->lookupAccount($platform->active_query, $binding->accountName(), $binding->query_phone, $binding->platform_account_id)
                 : $driver->lookup($platform->active_query, $binding->query_phone);
         } catch (PlatformQueryFailure $failure) {
