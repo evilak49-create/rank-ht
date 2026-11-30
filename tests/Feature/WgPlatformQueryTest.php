@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Filament\Resources\PlatformResource\Pages\ListPlatforms;
+use App\Jobs\PollPlatformRegistration;
 use App\Models\AdminRole;
 use App\Models\Member;
 use App\Models\Platform;
@@ -12,15 +13,18 @@ use App\Models\User;
 use App\Platforms\PlatformAdministration;
 use App\Platforms\PlatformNetwork;
 use App\Platforms\PlatformQueryFailure;
+use App\Platforms\PlatformRegistration;
 use Filament\Actions\Testing\TestAction;
 use Filament\Notifications\Notification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class WgPlatformQueryTest extends TestCase
@@ -36,6 +40,51 @@ class WgPlatformQueryTest extends TestCase
         parent::setUp();
         config(['cashback.manual' => true]);
         Http::preventStrayRequests();
+    }
+
+    public static function bindingMethods(): array
+    {
+        return [['manual'], ['callback'], ['poll']];
+    }
+
+    #[DataProvider('bindingMethods')]
+    public function test_wg_can_bind_an_account_registered_before_the_member(string $method): void
+    {
+        Queue::fake();
+        $member = Member::create(['phone' => '11912345678', 'password' => 'member-password', 'phone_verified_at' => now()]);
+        $platform = Platform::create([
+            'name' => 'WG Existing', 'promotion_url' => 'https://example.test/register', 'rating' => 5, 'network' => 'wg',
+        ]);
+        $platform->forceFill([
+            'active_query_revision' => 1,
+            'active_query' => PlatformNetwork::Wg->queryDriver()->validateConfiguration($this->configuration()),
+        ])->save();
+        $this->fakeResponse(['result' => 0, 'accountDetailInfo' => [
+            'userIdx' => 4000000001, 'siteCode' => '0025', 'registerTime' => now()->subDay()->timestamp,
+            'totalPayAmount' => '123.45', 'validBet' => '456.78',
+        ]]);
+        $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
+
+        if ($method === 'manual') {
+            $this->postJson("/api/v1/platforms/{$platform->id}/binding", ['phone' => $member->phone])->assertCreated();
+        } else {
+            $this->postJson("/api/v1/platforms/{$platform->id}/registration")->assertOk();
+            if ($method === 'callback') {
+                $query = http_build_query(['bd_id' => $member->phone, 'platform' => $platform->name]);
+                $this->getJson('/api/v1/platform-autobind?'.$query)->assertOk();
+            } else {
+                $this->travel(30)->seconds();
+                $job = Queue::pushed(PollPlatformRegistration::class)->sole()->withFakeQueueInteractions();
+                $job->handle(app(PlatformRegistration::class));
+                $job->assertNotReleased();
+            }
+        }
+
+        $this->assertDatabaseHas('platform_bindings', [
+            'member_id' => $member->id, 'platform_id' => $platform->id, 'platform_account_id' => '4000000001',
+            'account_name' => $member->phone, 'baseline_deposit_cents' => 12345, 'baseline_valid_bet_cents' => 45678,
+        ]);
+        $this->assertDatabaseHas('platform_binding_attempts', ['member_id' => $member->id, 'platform_id' => $platform->id, 'status' => 'succeeded']);
     }
 
     public function test_wg_accepts_https_hostnames_without_a_configured_allowlist(): void

@@ -158,9 +158,11 @@ class PlatformRegistration
 
                     return;
                 }
-                if ($attempt->poll_until !== null && ($account->registeredAt === null
+                $registeredAt = $account->registeredAt;
+                if ($attempt->poll_until !== null && ($registeredAt === null
                     ? $fromPoll
-                    : $account->registeredAt->lt($attempt->created_at) || $account->registeredAt->gt($account->observedAt))) {
+                    : $registeredAt->gt($account->observedAt)
+                        || ($platform->network !== PlatformNetwork::Wg && $registeredAt->lt($attempt->created_at)))) {
                     $this->recordFailure($attempt, '尚未查到本次平台注册的账号。');
 
                     return;
