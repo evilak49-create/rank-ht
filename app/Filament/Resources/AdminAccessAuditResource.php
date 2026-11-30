@@ -9,9 +9,11 @@ use App\Models\User;
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Resources\Resource;
+use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Contracts\View\View;
 
 class AdminAccessAuditResource extends Resource
 {
@@ -49,7 +51,7 @@ class AdminAccessAuditResource extends Resource
         ])->recordActions([
             Action::make('details')->label('查看变更')->authorize(fn () => self::canViewAny())
                 ->visible(fn (AdminAccessAudit $record): bool => $record->details !== [])
-                ->modalDescription(self::describe(...))
+                ->modalWidth(Width::TwoExtraLarge)->modalContent(self::details(...))
                 ->modalSubmitAction(false)->modalCancelActionLabel('关闭'),
         ]);
     }
@@ -59,27 +61,35 @@ class AdminAccessAuditResource extends Resource
         return ['index' => ListAdminAccessAudits::route('/')];
     }
 
-    private static function describe(AdminAccessAudit $record): string
+    private static function details(AdminAccessAudit $record): View
     {
         $details = $record->details;
         if ($record->action === 'roles.changed') {
-            return '新增角色 '.(implode('、', $details['added']) ?: '无')
-                .'。撤销角色 '.(implode('、', $details['removed']) ?: '无').'。';
+            return view('filament.details.audit-changes', [
+                'groups' => [
+                    '新增角色' => ['items' => $details['added'] ?? []],
+                    '撤销角色' => ['items' => $details['removed'] ?? []],
+                ],
+            ]);
         }
 
-        $show = function (?array $state): string {
+        $show = function (?array $state): array {
             if ($state === null) {
-                return '无';
+                return ['items' => []];
             }
             if (isset($state['permissions'])) {
-                $labels = array_map(fn (string $permission): string => AdminPermissions::LABELS[$permission] ?? $permission, $state['permissions']);
-
-                return $state['name'].'（'.(implode('、', $labels) ?: '无权限').'）';
+                return [
+                    'fields' => ['角色' => $state['name']],
+                    'items' => array_map(fn (string $permission): string => AdminPermissions::LABELS[$permission] ?? $permission, $state['permissions']),
+                    'empty' => '无权限',
+                ];
             }
 
-            return $state['name'].'（'.$state['username'].'）';
+            return ['fields' => ['姓名' => $state['name'], '账号' => $state['username']]];
         };
 
-        return '变更前 '.$show($details['before']).'。变更后 '.$show($details['after']).'。';
+        return view('filament.details.audit-changes', [
+            'groups' => ['变更前' => $show($details['before'] ?? null), '变更后' => $show($details['after'] ?? null)],
+        ]);
     }
 }

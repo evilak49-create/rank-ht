@@ -15,6 +15,7 @@ use Filament\Forms\Components\RichEditor;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
+use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Support\Facades\DB;
@@ -49,6 +50,7 @@ class RedPacketRoundResource extends Resource
             TextColumn::make('closed_at')->label('到账结清时间')->dateTime(),
         ])->recordActions([
             Action::make('cashflow')->label('红包流水')->modalSubmitAction(false)
+                ->modalWidth(Width::ThreeExtraLarge)->modalCancelActionLabel('关闭')
                 ->authorize(fn (): bool => self::canViewAny())
                 ->modalContent(fn (RedPacketRound $record) => view('filament.red-packet-ledger', [
                     'entries' => DB::table('red_packet_entries')->where('red_packet_round_id', $record->id)->orderByDesc('id')->get(),

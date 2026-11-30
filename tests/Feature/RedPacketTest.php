@@ -310,8 +310,9 @@ class RedPacketTest extends TestCase
         $this->assertDatabaseHas('red_packet_entries', ['pix_withdrawal_id' => $order->id, 'kind' => 'rejected']);
         $this->assertDatabaseHas('pix_events', ['pix_withdrawal_id' => $order->id, 'event' => 'rejected_deducted']);
         $history = Livewire::test(ListPixWithdrawals::class)->mountAction(TestAction::make('history')->table($order))
-            ->instance()->getMountedAction();
-        $this->assertStringContainsString('审核拒绝并扣款 核对未通过', $history->getModalDescription());
+            ->getMountedActionModalHtml();
+        $this->assertStringContainsString('审核拒绝并扣款', $history);
+        $this->assertStringContainsString('拒绝原因 核对未通过', $history);
     }
 
     public function test_cancelling_a_red_packet_withdrawal_releases_its_hold_once(): void

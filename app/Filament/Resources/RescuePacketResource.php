@@ -6,14 +6,17 @@ use App\Filament\Resources\RescuePacketResource\Pages\ListRecords;
 use App\Models\RescuePacket;
 use App\Points\PointRules;
 use Brick\Math\BigDecimal;
+use Carbon\CarbonImmutable;
+use Carbon\Exceptions\InvalidFormatException;
 use Filament\Actions\Action;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
+use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Table;
+use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\HtmlString;
 
 class RescuePacketResource extends Resource
 {
@@ -55,7 +58,7 @@ class RescuePacketResource extends Resource
                         fn (Builder $q) => $q->where('platform_binding_id', (int) $data['id']))),
             ])->recordActions([
                 Action::make('calculation')->label('计算明细')->modalHeading('计算明细')
-                    ->modalContent(fn (RescuePacket $record) => self::details($record))
+                    ->modalWidth(Width::TwoExtraLarge)->modalContent(self::details(...))
                     ->modalSubmitAction(false)->modalCancelActionLabel('关闭'),
                 Action::make('ledger')->label('资金流水')
                     ->visible(fn (RescuePacket $record) => $record->opened_at && CashBalanceEntryResource::canViewAny())
@@ -76,27 +79,51 @@ class RescuePacketResource extends Resource
             || PointRules::toUnits($quote->snapshot['max_rebate_percent'] ?? '0') !== ($saved['maximum_percent_micros'] ?? null);
     }
 
-    private static function details(RescuePacket $record): HtmlString
+    private static function details(RescuePacket $record): View
     {
         $data = $record->calculation;
-        $rows = [
-            '期初快照' => $data['start']['observed_at'] ?? '—',
-            '期末快照' => $data['end']['observed_at'] ?? '—',
-            '窗口充值' => self::money($data['deposit_cents'] ?? 0),
-            '窗口净亏损' => self::money($data['net_loss_cents'] ?? 0),
-            '亏损比例' => PointRules::display($data['loss_percent_micros'] ?? 0).'%',
-            '本次返利充值' => self::money($data['trigger_deposit_cents'] ?? 0),
-            '实际返利档' => PointRules::display($data['actual_percent_micros'] ?? 0).'%',
-            '最高返利档' => PointRules::display($data['maximum_percent_micros'] ?? 0).'%',
-            '结算编号' => $record->point_quote_id,
-        ];
+        $money = fn (string $key): ?string => isset($data[$key]) ? self::money($data[$key]) : null;
+        $percent = fn (string $key): ?string => isset($data[$key])
+            ? rtrim(rtrim(PointRules::display($data[$key]), '0'), '.').'%' : null;
 
-        return new HtmlString('<dl>'.collect($rows)->map(fn ($value, $label) => '<dt>'.e($label).'</dt><dd>'.e($value).'</dd>')->implode('').'</dl>');
+        return view('filament.details.rescue-packet-calculation', [
+            'amount' => self::money($record->amount_cents),
+            'groups' => [
+                '金额计算' => [
+                    '本次返利充值' => $money('trigger_deposit_cents'),
+                    '最高返利档' => $percent('maximum_percent_micros'),
+                    '实际返利档' => $percent('actual_percent_micros'),
+                ],
+                '亏损核对' => [
+                    '窗口充值' => $money('deposit_cents'),
+                    '窗口净亏损' => $money('net_loss_cents'),
+                    '要求亏损比例' => $percent('loss_percent_micros'),
+                ],
+                '快照与结算' => [
+                    '期初快照' => self::snapshotTime($data['start']['observed_at'] ?? null),
+                    '期末快照' => self::snapshotTime($data['end']['observed_at'] ?? null),
+                    '结算编号' => $record->point_quote_id,
+                ],
+            ],
+        ]);
     }
 
     private static function money(int|string $amount): string
     {
         return 'R$ '.BigDecimal::ofUnscaledValue($amount, 2);
+    }
+
+    private static function snapshotTime(?string $value): ?string
+    {
+        if (blank($value)) {
+            return null;
+        }
+
+        try {
+            return CarbonImmutable::parse($value)->setTimezone(config('app.timezone'))->format('Y-m-d H:i:s T');
+        } catch (InvalidFormatException) {
+            return $value;
+        }
     }
 
     public static function getPages(): array

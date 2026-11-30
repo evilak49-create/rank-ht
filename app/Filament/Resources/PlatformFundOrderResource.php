@@ -11,6 +11,7 @@ use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Textarea;
 use Filament\Resources\Resource;
+use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
@@ -111,12 +112,16 @@ class PlatformFundOrderResource extends Resource
                         && $record->task?->send_started_at !== null)
                     ->action(fn (PlatformFundOrder $record) => app(PlatformFunds::class)->requestLookup($record, self::operator())),
                 Action::make('history')->label('处理记录')->authorize(fn () => self::canViewAny())
-                    ->modalDescription(fn (PlatformFundOrder $record): string => DB::table('platform_fund_events')
+                    ->modalWidth(Width::TwoExtraLarge)
+                    ->modalContent(fn (PlatformFundOrder $record) => view('filament.details.event-history', ['events' => DB::table('platform_fund_events')
                         ->leftJoin('users', 'users.id', '=', 'platform_fund_events.user_id')
                         ->where('platform_fund_order_id', $record->id)->orderByDesc('platform_fund_events.id')
                         ->limit(20)->get(['event', 'platform_fund_events.created_at', 'users.username'])
-                        ->map(fn ($event): string => $event->created_at.' '.$event->username.' '.(self::EVENTS[$event->event] ?? $event->event))
-                        ->implode(' · '))
+                        ->map(fn ($event): array => [
+                            'title' => self::EVENTS[$event->event] ?? $event->event,
+                            'time' => $event->created_at,
+                            'operator' => $event->username,
+                        ])]))
                     ->modalSubmitAction(false)->modalCancelActionLabel('关闭'),
             ]);
     }

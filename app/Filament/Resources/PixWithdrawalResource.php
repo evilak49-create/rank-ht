@@ -20,6 +20,7 @@ use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
+use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
@@ -211,14 +212,18 @@ class PixWithdrawalResource extends Resource
     public static function historyAction(): Action
     {
         return Action::make('history')->label('处理记录')->authorize(fn () => self::canViewAny())
-            ->modalDescription(fn (PixWithdrawal $record): string => DB::table('pix_events')
+            ->modalWidth(Width::TwoExtraLarge)
+            ->modalContent(fn (PixWithdrawal $record) => view('filament.details.event-history', ['events' => DB::table('pix_events')
                 ->leftJoin('users', 'users.id', '=', 'pix_events.user_id')
                 ->where('pix_withdrawal_id', $record->id)->orderByDesc('pix_events.id')
                 ->limit(20)->get(['event', 'pix_events.payout_number', 'pix_events.created_at', 'users.username'])
-                ->map(fn ($event): string => $event->created_at.' '.$event->username.' '.(self::EVENTS[$event->event] ?? $event->event)
-                    .($event->payout_number === null ? '' : ' '.$event->payout_number)
-                    .(in_array($event->event, ['rejected', 'rejected_deducted'], true) ? ' '.$record->review_reason : ''))
-                ->implode(' · '))
+                ->map(fn ($event): array => [
+                    'title' => self::EVENTS[$event->event] ?? $event->event,
+                    'time' => $event->created_at,
+                    'operator' => $event->username,
+                    'reference' => $event->payout_number,
+                    'reason' => in_array($event->event, ['rejected', 'rejected_deducted'], true) ? $record->review_reason : null,
+                ])]))
             ->modalSubmitAction(false)->modalCancelActionLabel('关闭');
     }
 
