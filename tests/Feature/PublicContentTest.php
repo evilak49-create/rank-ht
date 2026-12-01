@@ -4,8 +4,10 @@ namespace Tests\Feature;
 
 use App\Content\Publishing;
 use App\Filament\Resources\AnnouncementResource\Pages\ListAnnouncements;
+use App\Filament\Resources\SiteBannerResource\Pages\ListSiteBanners;
 use App\Models\AdminRole;
 use App\Models\User;
+use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -48,6 +50,24 @@ class PublicContentTest extends TestCase
         $this->getJson('/api/v1/content/banners')->assertOk()->assertJsonPath('data.0.target', '/red-packets');
         $this->expectException(ValidationException::class);
         app(Publishing::class)->banner(null, $fields + ['target_path' => '#//example.test'], $operator);
+    }
+
+    public function test_content_manager_can_delete_a_banner_from_the_list(): void
+    {
+        $operator = User::factory()->create(['panel_enabled' => true]);
+        $operator->roles()->attach(AdminRole::create(['name' => 'Banner 运营', 'permissions' => ['content.manage']]));
+        $fields = ['image_url' => 'https://assets.example.test/banner.png', 'active' => true, 'target_path' => '/'];
+        $banner = app(Publishing::class)->banner(null, $fields + ['name' => '旧活动', 'sort_order' => 1], $operator);
+        $other = app(Publishing::class)->banner(null, $fields + ['name' => '新活动', 'sort_order' => 2], $operator);
+
+        $this->getJson('/api/v1/content/banners')->assertJsonCount(2, 'data');
+        $this->actingAs(User::factory()->create(['panel_enabled' => true]), 'web')
+            ->get('/admin/site-banners')->assertForbidden();
+        $this->actingAs($operator, 'web');
+        Livewire::test(ListSiteBanners::class)->callAction(TestAction::make('delete')->table($banner))->assertHasNoActionErrors();
+
+        $this->assertModelMissing($banner);
+        $this->getJson('/api/v1/content/banners')->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $other->id);
     }
 
     public function test_public_content_hides_drafts_and_unpublished_banner_targets(): void

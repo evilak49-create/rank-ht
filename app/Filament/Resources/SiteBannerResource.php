@@ -7,6 +7,7 @@ use App\Filament\Resources\SiteBannerResource\Pages\ListSiteBanners;
 use App\Models\SiteBanner;
 use App\Models\User;
 use Filament\Actions\Action;
+use Filament\Actions\DeleteAction;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
@@ -44,6 +45,11 @@ class SiteBannerResource extends Resource
                 ->fillForm(fn (SiteBanner $record): array => $record->only(['name', 'image_url', 'sort_order', 'active'])
                     + ['target_path' => app(Publishing::class)->bannerTarget($record) ?? '/'])
                 ->action(fn (Action $action, SiteBanner $record, array $data) => ActionForm::submit($action, fn () => self::save($record, $data))),
+            DeleteAction::make()->label('删除')->authorize(fn (): bool => self::canViewAny())
+                ->modalHeading('删除 Banner')
+                ->modalDescription('确认删除这条 Banner？删除后前台将停止展示它。')
+                ->modalSubmitActionLabel('确认删除')->modalCancelActionLabel('取消')
+                ->successNotificationTitle('Banner 已删除'),
         ]);
     }
 
