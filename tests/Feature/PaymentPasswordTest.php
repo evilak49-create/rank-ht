@@ -25,9 +25,10 @@ class PaymentPasswordTest extends TestCase
             $this->postJson('/api/v1/'.$route)->assertUnprocessable()->assertJsonPath('code', 'payment_password_not_set');
         }
 
-        $this->putJson('/api/v1/payment-password', ['password' => 'wrong-password', 'payment_password' => '012345', 'payment_password_confirmation' => '012345'])
-            ->assertUnprocessable()->assertJsonValidationErrors('password');
-        $this->putJson('/api/v1/payment-password', ['password' => 'login-password', 'payment_password' => '012345', 'payment_password_confirmation' => '012345'])
+        $this->putJson('/api/v1/payment-password', ['payment_password' => '012345', 'payment_password_confirmation' => '010101'])
+            ->assertUnprocessable()->assertJsonValidationErrors('payment_password');
+        $this->assertNull($member->refresh()->payment_password);
+        $this->putJson('/api/v1/payment-password', ['payment_password' => '012345', 'payment_password_confirmation' => '012345'])
             ->assertNoContent();
         $this->getJson('/api/v1/payment-password')->assertOk()->assertJsonPath('data.is_set', true);
         $this->assertTrue(Hash::check('012345', $member->refresh()->payment_password));
@@ -58,6 +59,8 @@ class PaymentPasswordTest extends TestCase
         $member = Member::create(['phone' => '11912345678', 'password' => 'login-password']);
         $this->actingAsPaymentMember($member)->withSession(['member_session_version' => 0]);
         $data = ['password' => 'login-password', 'payment_password' => '234567', 'payment_password_confirmation' => '234567'];
+        $this->putJson('/api/v1/payment-password', ['payment_password' => '234567', 'payment_password_confirmation' => '234567'])
+            ->assertUnprocessable()->assertJsonValidationErrors('password');
         $this->putJson('/api/v1/payment-password', $data)->assertJsonValidationErrors('current_payment_password');
         $this->putJson('/api/v1/payment-password', $data + ['current_payment_password' => '012345'])->assertNoContent();
         $this->assertTrue(Hash::check('234567', $member->refresh()->payment_password));

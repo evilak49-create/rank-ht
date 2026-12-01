@@ -22,21 +22,26 @@ class PaymentPasswordController extends Controller
     public function save(Request $request): Response
     {
         $data = $request->validate([
-            'password' => MemberPassword::RULE,
+            'password' => 'sometimes|'.MemberPassword::RULE,
             'payment_password' => ['required', 'string', 'confirmed', 'regex:'.PaymentPassword::PATTERN],
             'current_payment_password' => ['nullable', 'string', 'regex:'.PaymentPassword::PATTERN],
         ]);
-        MemberPassword::validateBytes($data['password']);
         $member = $request->user();
 
         DB::transaction(function () use ($member, $data): void {
             $current = Member::query()->lockForUpdate()->findOrFail($member->id);
             abort_if($current->disabled_at !== null || $member->session_version !== $current->session_version, 401);
-            if (! Hash::check($data['password'], $current->password)) {
-                throw ValidationException::withMessages(['password' => '登录密码错误。']);
-            }
-            if ($current->payment_password !== null && ! PaymentPassword::matches($current, $data['current_payment_password'] ?? null)) {
-                throw ValidationException::withMessages(['current_payment_password' => '当前支付密码错误。']);
+            if ($current->payment_password !== null) {
+                if (! isset($data['password'])) {
+                    throw ValidationException::withMessages(['password' => '修改已设置的支付密码需要验证登录密码。']);
+                }
+                MemberPassword::validateBytes($data['password']);
+                if (! Hash::check($data['password'], $current->password)) {
+                    throw ValidationException::withMessages(['password' => '登录密码错误。']);
+                }
+                if (! PaymentPassword::matches($current, $data['current_payment_password'] ?? null)) {
+                    throw ValidationException::withMessages(['current_payment_password' => '当前支付密码错误。']);
+                }
             }
 
             $current->forceFill(['payment_password' => Hash::make($data['payment_password'])])->save();
