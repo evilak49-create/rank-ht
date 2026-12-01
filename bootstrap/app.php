@@ -34,12 +34,13 @@ $app = Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->web(append: [RequireAdminIp::class]);
-        $middleware->trimStrings(except: ['db_password']);
+        $middleware->trimStrings(except: ['db_password', 'payment_password', 'payment_password_confirmation', 'current_payment_password']);
         $middleware->redirectGuestsTo(
             fn (Request $request): ?string => $request->is('api/*') ? null : route('filament.admin.auth.login'),
         );
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        $exceptions->dontFlash(['payment_password', 'payment_password_confirmation', 'current_payment_password']);
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );

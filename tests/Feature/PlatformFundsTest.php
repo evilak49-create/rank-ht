@@ -39,7 +39,7 @@ class PlatformFundsTest extends TestCase
         $version = $preview['rate_version'];
         app(FundRates::class)->save('1.25', $operator);
         $payload += ['request_id' => (string) Str::uuid(), 'rate_version' => $version];
-        $this->postJson('/api/v1/platform-funds/orders', $payload)->assertUnprocessable();
+        $this->postPaymentJson('/api/v1/platform-funds/orders', $payload)->assertUnprocessable();
         try {
             $service->checkout($member, $payload);
             $this->fail('A stale rate must be rejected.');
@@ -167,7 +167,7 @@ class PlatformFundsTest extends TestCase
 
         $this->postJson('/api/v1/platform-funds/preview', $request)->assertOk()
             ->assertJsonPath('data.amount_cents', 300);
-        $id = $this->postJson('/api/v1/platform-funds/orders', $request)->assertCreated()
+        $id = $this->postPaymentJson('/api/v1/platform-funds/orders', $request)->assertCreated()
             ->assertJsonPath('data.status', 'pending')->json('data.id');
 
         $order = PlatformFundOrder::findOrFail($id);
@@ -198,10 +198,10 @@ class PlatformFundsTest extends TestCase
         $this->postJson('/api/v1/platform-funds/preview', [...$request, 'amount_cents' => 2101])->assertConflict();
         $this->postJson('/api/v1/platform-funds/preview', $request)->assertOk()
             ->assertJsonPath('data.balance_paid_cents', 1575)->assertJsonPath('data.amount_cents', 1575);
-        $id = $this->postJson('/api/v1/platform-funds/orders', $request)->assertCreated()
+        $id = $this->postPaymentJson('/api/v1/platform-funds/orders', $request)->assertCreated()
             ->assertJsonPath('data.balance_paid_cents', 1575)->assertJsonPath('data.rate_version', null)->json('data.id');
-        $this->postJson('/api/v1/platform-funds/orders', $request)->assertCreated()->assertJsonPath('data.id', $id);
-        $this->postJson('/api/v1/platform-funds/orders', [...$request, 'amount_cents' => 1576])->assertConflict();
+        $this->postPaymentJson('/api/v1/platform-funds/orders', $request)->assertCreated()->assertJsonPath('data.id', $id);
+        $this->postPaymentJson('/api/v1/platform-funds/orders', [...$request, 'amount_cents' => 1576])->assertConflict();
         $this->assertSame(525, $member->refresh()->available_balance_cents);
 
         $order = PlatformFundOrder::findOrFail($id);
@@ -215,7 +215,7 @@ class PlatformFundsTest extends TestCase
         $this->assertDatabaseEmpty('point_entries');
         $this->getJson('/api/v1/platform-funds/orders/'.$id)->assertOk()->assertJsonPath('data.payment_refunded', false);
 
-        $secondId = $this->postJson('/api/v1/platform-funds/orders', [...$request,
+        $secondId = $this->postPaymentJson('/api/v1/platform-funds/orders', [...$request,
             'amount_cents' => 425, 'request_id' => (string) Str::uuid(),
         ])->assertCreated()->json('data.id');
         $second = PlatformFundOrder::findOrFail($secondId);
@@ -245,7 +245,7 @@ class PlatformFundsTest extends TestCase
         config(['services.platform_funds.driver' => 'simulator']);
         $member = Member::create(['phone' => '11912345678', 'password' => 'member-password']);
         $member->forceFill(['points_balance' => 20])->save();
-        $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
+        $this->actingAsPaymentMember($member)->withSession(['member_session_version' => 0]);
 
         $platform = Platform::create(['name' => 'Test', 'promotion_url' => 'https://example.test', 'rating' => 5]);
         $platform->forceFill(['active_query_revision' => 1])->save();

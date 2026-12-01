@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources;
 
+use App\Auth\PaymentPassword;
 use App\Filament\Resources\MemberResource\Pages\ListMembers;
 use App\Filament\Resources\MemberResource\Pages\MemberRecharges;
 use App\Filament\Resources\MemberResource\Pages\ViewMember;
@@ -127,6 +128,8 @@ class MemberResource extends Resource
             Section::make('资金信息')->schema([
                 TextEntry::make('available_balance_cents')->label('可用余额')->formatStateUsing(self::money(...)),
                 TextEntry::make('held_balance_cents')->label('提现冻结金额')->formatStateUsing(self::money(...)),
+                TextEntry::make('payment_password_status')->label('支付密码')
+                    ->state(fn (Member $record): string => $record->payment_password === null ? '未设置' : '已设置'),
             ])->columns(2),
             Section::make('Pix 收款账户')->schema([
                 TextEntry::make('pix_status')->label('绑定状态')->state(fn (Member $record): string => filled($record->pix_cpf) ? '已绑定' : '未绑定'),
@@ -138,7 +141,7 @@ class MemberResource extends Resource
     public static function memberActions(): array
     {
         return [
-            self::changePhoneAction(), self::resetPasswordAction(),
+            self::changePhoneAction(), self::resetPasswordAction(), self::resetPaymentPasswordAction(),
             self::statusAction(true), self::statusAction(false),
         ];
     }
@@ -192,6 +195,21 @@ class MemberResource extends Resource
                 TextInput::make('password_confirmation')->label('确认新密码')->password()->required(),
             ])->successNotificationTitle('会员密码已重置')
             ->action(fn (Member $record, array $data) => app(MemberAdministration::class)->resetPassword($record, $data, self::operator()));
+    }
+
+    private static function resetPaymentPasswordAction(): Action
+    {
+        return Action::make('reset_payment_password')->label('修改支付密码')
+            ->authorize(fn (): bool => self::hasPermission('members.reset-password'))
+            ->schema([
+                TextInput::make('payment_password')->label('新支付密码（6 位数字）')->password()->inputMode('numeric')
+                    ->regex(PaymentPassword::PATTERN)->confirmed()->required(),
+                TextInput::make('payment_password_confirmation')->label('确认新支付密码')->password()->inputMode('numeric')->required(),
+            ])->successNotificationTitle('会员支付密码已更新')
+            ->action(function (Action $action, Member $record, array $data): void {
+                ActionForm::submit($action, fn () => app(MemberAdministration::class)->resetPaymentPassword($record, $data, self::operator()));
+                $record->refresh();
+            });
     }
 
     public static function adjustCashAction(): Action

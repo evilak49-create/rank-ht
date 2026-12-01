@@ -4,6 +4,7 @@ namespace App\Members;
 
 use App\Auth\MemberPassword;
 use App\Auth\MemberPhone;
+use App\Auth\PaymentPassword;
 use App\Models\Member;
 use App\Models\PointEntry;
 use App\Models\User;
@@ -11,6 +12,7 @@ use App\Points\CashBalance;
 use App\Points\PointWallet;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
@@ -61,6 +63,20 @@ class MemberAdministration
             ])->save();
             $current->revokePlatformRegistrationIntents();
             $this->audit($current, $operator, 'member.password_reset');
+        }, 3);
+    }
+
+    public function resetPaymentPassword(Member $member, #[\SensitiveParameter] array $data, User $operator): void
+    {
+        abort_unless($operator->hasPermission('members.reset-password'), 403);
+        $data = Validator::make($data, [
+            'payment_password' => ['required', 'string', 'confirmed', 'regex:'.PaymentPassword::PATTERN],
+        ])->validate();
+
+        DB::transaction(function () use ($member, $data, $operator): void {
+            $current = Member::query()->lockForUpdate()->findOrFail($member->id);
+            $current->forceFill(['payment_password' => Hash::make($data['payment_password'])])->save();
+            $this->audit($current, $operator, 'member.payment_password_reset');
         }, 3);
     }
 

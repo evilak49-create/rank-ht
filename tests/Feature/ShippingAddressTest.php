@@ -22,7 +22,7 @@ class ShippingAddressTest extends TestCase
         $member->forceFill(['available_balance_cents' => 3000])->save();
         $product = Product::create(['name' => 'Product', 'points_price' => 10, 'price_cents' => 1000, 'is_active' => true]);
         $product->forceFill(['stock' => 2])->save();
-        $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
+        $this->actingAsPaymentMember($member)->withSession(['member_session_version' => 0]);
         $this->getJson($url)->assertOk()->assertJsonPath('data', null);
 
         $address = [
@@ -30,19 +30,19 @@ class ShippingAddressTest extends TestCase
             'state' => 'sp', 'city' => 'São Paulo', 'district' => 'Bela Vista', 'street' => 'Av. Paulista', 'number' => '10',
         ];
         $checkout = ['product_id' => $product->id, 'price_cents' => 1000, 'request_id' => (string) Str::uuid()];
-        $this->postJson('/api/v1/shop/orders', $checkout + ['address_version' => 1])->assertConflict();
+        $this->postPaymentJson('/api/v1/shop/orders', $checkout + ['address_version' => 1])->assertConflict();
         $this->putJson($url, $address)->assertOk()->assertJsonPath('data.version', 1)
             ->assertJsonPath('data.masked_phone', '*******5678')->assertJsonPath('data.state', 'SP')->assertJsonMissingPath('data.phone');
         $this->getJson($url.'?for_edit=1')->assertOk()->assertJsonPath('data.phone', '11912345678');
         $this->putJson($url, $address)->assertOk()->assertJsonPath('data.version', 1);
         $this->assertStringNotContainsString('Av. Paulista', DB::table('shipping_addresses')->sole()->address);
 
-        $first = $this->postJson('/api/v1/shop/orders', $checkout + ['address_version' => 1])
+        $first = $this->postPaymentJson('/api/v1/shop/orders', $checkout + ['address_version' => 1])
             ->assertCreated()->assertJsonPath('data.address.number', '10')->json('data.id');
         $this->putJson($url, [...$address, 'number' => '20'])->assertOk()->assertJsonPath('data.version', 2);
-        $this->postJson('/api/v1/shop/orders', $checkout + ['address_version' => 1])
+        $this->postPaymentJson('/api/v1/shop/orders', $checkout + ['address_version' => 1])
             ->assertCreated()->assertJsonPath('data.id', $first)->assertJsonPath('data.address.number', '10');
-        $this->postJson('/api/v1/shop/orders', [...$checkout, 'request_id' => (string) Str::uuid(), 'address_version' => 1])
+        $this->postPaymentJson('/api/v1/shop/orders', [...$checkout, 'request_id' => (string) Str::uuid(), 'address_version' => 1])
             ->assertConflict();
         $this->getJson('/api/v1/shop/orders/'.$first)->assertOk()->assertJsonPath('data.address.number', '10');
         $this->getJson('/api/v1/cash-wallet')->assertOk()->assertJsonPath('data.available_balance_cents', 2000);

@@ -4,6 +4,7 @@ use App\Http\Controllers\CashbackController;
 use App\Http\Controllers\CashWalletEntryController;
 use App\Http\Controllers\CheckinController;
 use App\Http\Controllers\MemberAuthController;
+use App\Http\Controllers\PaymentPasswordController;
 use App\Http\Controllers\PixController;
 use App\Http\Controllers\PlatformController;
 use App\Http\Controllers\PlatformFundsController;
@@ -22,6 +23,7 @@ use App\Http\Controllers\SupportController;
 use App\Http\Controllers\VisitorActivityController;
 use App\Http\Controllers\WalletController;
 use App\Http\Middleware\PreventClientApiCaching;
+use App\Http\Middleware\RequirePaymentPassword;
 use App\Http\Middleware\VerifyMemberSession;
 use Illuminate\Support\Facades\Route;
 
@@ -52,6 +54,8 @@ Route::prefix('api/v1')->middleware(PreventClientApiCaching::class)->group(funct
     Route::get('platforms/{platform}/reviews', [PlatformReviewController::class, 'index'])->whereNumber('platform');
     Route::get('platforms/{platform}/protection-terms', [ProtectionController::class, 'publicTerms'])->whereNumber('platform');
     Route::middleware(['auth:sanctum', VerifyMemberSession::class])->group(function (): void {
+        Route::get('payment-password', [PaymentPasswordController::class, 'show']);
+        Route::put('payment-password', [PaymentPasswordController::class, 'save'])->middleware('throttle:5,5,payment-password-change');
         Route::post('platforms/{platform}/registration', [PlatformRegistrationController::class, 'launch'])
             ->whereNumber('platform')->middleware('throttle:12,1,platform-registration');
         Route::get('platforms/bindable', [PlatformController::class, 'bindable']);
@@ -91,11 +95,11 @@ Route::prefix('api/v1')->middleware(PreventClientApiCaching::class)->group(funct
         Route::get('cashback/{binding}', [CashbackController::class, 'show'])->whereNumber('binding')
             ->middleware('throttle:40,1,cashback-preview');
         Route::get('pix-withdrawals/{order}', [PixController::class, 'show'])->whereNumber('order');
-        Route::post('pix-withdrawals', [PixController::class, 'submit'])->middleware('throttle:10,1');
+        Route::post('pix-withdrawals', [PixController::class, 'submit'])->middleware(['throttle:10,1', RequirePaymentPassword::class]);
         Route::get('cash-wallet', [PixController::class, 'cashBalance']);
         Route::get('cash-wallet/entries', CashWalletEntryController::class);
         Route::get('cash-wallet/withdrawals', [PixController::class, 'cashWithdrawals']);
-        Route::post('cash-wallet/withdrawals', [PixController::class, 'withdrawCash'])->middleware('throttle:6,1');
+        Route::post('cash-wallet/withdrawals', [PixController::class, 'withdrawCash'])->middleware(['throttle:6,1', RequirePaymentPassword::class]);
         Route::get('rescue-fund', [RescueFundController::class, 'index'])->middleware('throttle:12,1,rescue-fund-index');
         Route::get('rescue-packets', [RescuePacketController::class, 'index'])->middleware('throttle:30,1,rescue-packets');
         Route::post('rescue-packets/{packet}/open', [RescuePacketController::class, 'open'])
@@ -120,9 +124,9 @@ Route::prefix('api/v1')->middleware(PreventClientApiCaching::class)->group(funct
         Route::get('shop/orders', [ShopController::class, 'orders']);
         Route::get('shop/redemptions', RedemptionHistoryController::class);
         Route::get('shop/orders/{order}', [ShopController::class, 'order'])->whereNumber('order');
-        Route::post('shop/orders', [ShopController::class, 'checkout'])->middleware('throttle:20,1');
+        Route::post('shop/orders', [ShopController::class, 'checkout'])->middleware(['throttle:20,1', RequirePaymentPassword::class]);
         Route::post('platform-funds/preview', [PlatformFundsController::class, 'preview'])->middleware('throttle:20,1');
-        Route::post('platform-funds/orders', [PlatformFundsController::class, 'checkout'])->middleware('throttle:20,1');
+        Route::post('platform-funds/orders', [PlatformFundsController::class, 'checkout'])->middleware(['throttle:20,1', RequirePaymentPassword::class]);
         Route::get('platform-funds/orders', [PlatformFundsController::class, 'orders']);
         Route::get('platform-funds/orders/{order}', [PlatformFundsController::class, 'order'])->whereNumber('order');
         Route::post('platforms/{platform}/binding/code', [PlatformController::class, 'sendCode'])

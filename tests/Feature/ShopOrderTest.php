@@ -21,7 +21,7 @@ class ShopOrderTest extends TestCase
         $product = Product::create(['name' => 'Example', 'points_price' => 12, 'stock' => 1, 'is_active' => true]);
         $member = Member::create(['phone' => '11912345678', 'password' => 'member-password']);
         $member->forceFill(['points_balance' => 20, 'available_balance_cents' => 5000])->save();
-        $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
+        $this->actingAsPaymentMember($member)->withSession(['member_session_version' => 0]);
         $operator = User::factory()->create(['panel_enabled' => true]);
         $operator->roles()->attach(AdminRole::create(['name' => 'cash-shop', 'permissions' => ['shop.manage-products', 'shop.cancel-orders']]));
         $shop = app(PhysicalShop::class);
@@ -32,16 +32,16 @@ class ShopOrderTest extends TestCase
                 'state' => 'SP', 'city' => 'São Paulo', 'district' => 'Sé', 'street' => 'Praça da Sé', 'number' => '10'],
         ];
         $this->getJson('/api/v1/shop/products/'.$product->id)->assertOk()->assertJsonPath('data.price_cents', null);
-        $this->postJson('/api/v1/shop/orders', $request)->assertConflict();
+        $this->postPaymentJson('/api/v1/shop/orders', $request)->assertConflict();
         $legacyRequest = $request;
         unset($legacyRequest['price_cents']);
-        $this->postJson('/api/v1/shop/orders', $legacyRequest)->assertUnprocessable();
+        $this->postPaymentJson('/api/v1/shop/orders', $legacyRequest)->assertUnprocessable();
         $shop->saveProduct($product, ['name' => 'Example', 'price_brl' => '12.75', 'is_active' => true], $operator);
         $this->getJson('/api/v1/shop/products/'.$product->id)->assertOk()->assertJsonPath('data.price_cents', 1275);
-        $this->postJson('/api/v1/shop/orders', [...$request, 'price_cents' => 1200])->assertConflict();
-        $id = $this->postJson('/api/v1/shop/orders', $request)->assertCreated()
+        $this->postPaymentJson('/api/v1/shop/orders', [...$request, 'price_cents' => 1200])->assertConflict();
+        $id = $this->postPaymentJson('/api/v1/shop/orders', $request)->assertCreated()
             ->assertJsonPath('data.balance_paid_cents', 1275)->json('data.id');
-        $this->postJson('/api/v1/shop/orders', $request)->assertCreated()->assertJsonPath('data.id', $id);
+        $this->postPaymentJson('/api/v1/shop/orders', $request)->assertCreated()->assertJsonPath('data.id', $id);
         $this->getJson('/api/v1/shop/redemptions')->assertOk()->assertJsonPath('data.0.balance_paid_cents', 1275);
         $this->assertSame(3725, $member->refresh()->available_balance_cents);
         $this->assertSame(0, $product->refresh()->stock);

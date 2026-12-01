@@ -397,8 +397,8 @@ class ExternalPixPayoutTest extends TestCase
         $member->forceFill(['pix_cpf' => '52998224725', 'pix_recipient_name' => 'Nome De Teste', 'available_balance_cents' => 1000])->save();
         $operator = User::factory()->create(['panel_enabled' => true]);
         $operator->roles()->attach(AdminRole::create(['name' => 'Pix reviewer', 'permissions' => ['pix.review']]));
-        $id = $this->actingAs($member, 'member')->withSession(['member_session_version' => 0])
-            ->postJson('/api/v1/cash-wallet/withdrawals', ['request_id' => (string) Str::uuid(), 'amount_cents' => 400])
+        $id = $this->actingAsPaymentMember($member)->withSession(['member_session_version' => 0])
+            ->postPaymentJson('/api/v1/cash-wallet/withdrawals', ['request_id' => (string) Str::uuid(), 'amount_cents' => 400])
             ->assertCreated()->json('data.id');
         $definition = ExternalPixChannel::PROVIDERS[$driver];
         $config = ExternalPixChannel::validateConfiguration([

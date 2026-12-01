@@ -28,11 +28,11 @@ class CashWithdrawalTest extends TestCase
     {
         $member = Member::create(['phone' => '11912345678', 'password' => 'member-password']);
         $member->forceFill(['available_balance_cents' => 1000, 'pix_cpf' => '52998224725'])->save();
-        $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
+        $this->actingAsPaymentMember($member)->withSession(['member_session_version' => 0]);
         $request = ['request_id' => (string) Str::uuid(), 'amount_cents' => 250];
         $this->getJson('/api/v1/pix-account')->assertOk()
             ->assertJsonPath('data.cpf', '52998224725')->assertJsonPath('data.recipient_name', null);
-        $this->postJson('/api/v1/cash-wallet/withdrawals', $request)->assertUnprocessable();
+        $this->postPaymentJson('/api/v1/cash-wallet/withdrawals', $request)->assertUnprocessable();
         $this->assertSame(1000, $member->refresh()->available_balance_cents);
         $this->putJson('/api/v1/pix-account', ['cpf' => '529.982.247-25'])->assertUnprocessable()
             ->assertJsonValidationErrors('recipient_name');
@@ -42,10 +42,10 @@ class CashWithdrawalTest extends TestCase
             ->assertOk()->assertJsonPath('data.recipient_name', $name)->assertJsonPath('data.cpf', '52998224725');
         $this->assertNotSame($name, $member->refresh()->getRawOriginal('pix_recipient_name'));
         $this->getJson('/api/v1/cash-wallet')->assertOk()->assertJsonPath('data.recipient_name', $name);
-        $id = $this->postJson('/api/v1/cash-wallet/withdrawals', $request)->assertCreated()->json('data.id');
+        $id = $this->postPaymentJson('/api/v1/cash-wallet/withdrawals', $request)->assertCreated()->json('data.id');
 
         $this->putJson('/api/v1/pix-account', ['cpf' => '11144477735', 'recipient_name' => 'Maria de Souza'])->assertOk();
-        $this->postJson('/api/v1/cash-wallet/withdrawals', $request)->assertCreated()->assertJsonPath('data.id', $id);
+        $this->postPaymentJson('/api/v1/cash-wallet/withdrawals', $request)->assertCreated()->assertJsonPath('data.id', $id);
         $order = PixWithdrawal::findOrFail($id);
         $this->assertSame($name, $order->recipient_name_snapshot);
         $this->assertSame('52998224725', $order->cpf_snapshot);
@@ -66,7 +66,7 @@ class CashWithdrawalTest extends TestCase
                 'balance_after_cents' => 900, 'created_at' => $createdAt],
         ]);
 
-        $orderId = $this->postJson('/api/v1/cash-wallet/withdrawals', [
+        $orderId = $this->postPaymentJson('/api/v1/cash-wallet/withdrawals', [
             'request_id' => (string) Str::uuid(), 'amount_cents' => 400,
         ])->assertCreated()->json('data.id');
         $this->getJson($url)->assertOk()->assertJsonPath('total', 2)
@@ -93,12 +93,12 @@ class CashWithdrawalTest extends TestCase
         $url = '/api/v1/cash-wallet/withdrawals';
         $cash = $this->getJson('/api/v1/cash-wallet')->assertOk()->assertJsonPath('data.cpf', $member->pix_cpf);
         $this->assertTrue($cash->headers->hasCacheControlDirective('no-store'));
-        $this->postJson($url, ['request_id' => (string) Str::uuid(), 'amount_cents' => 0])->assertUnprocessable();
-        $this->postJson($url, ['request_id' => (string) Str::uuid(), 'amount_cents' => 1001])->assertConflict();
+        $this->postPaymentJson($url, ['request_id' => (string) Str::uuid(), 'amount_cents' => 0])->assertUnprocessable();
+        $this->postPaymentJson($url, ['request_id' => (string) Str::uuid(), 'amount_cents' => 1001])->assertConflict();
         $request = ['request_id' => (string) Str::uuid(), 'amount_cents' => 400];
-        $id = $this->postJson($url, $request)->assertCreated()->assertJsonPath('data.amount_cents', 400)->json('data.id');
-        $this->postJson($url, $request)->assertCreated()->assertJsonPath('data.id', $id);
-        $this->postJson($url, [...$request, 'amount_cents' => 300])->assertConflict();
+        $id = $this->postPaymentJson($url, $request)->assertCreated()->assertJsonPath('data.amount_cents', 400)->json('data.id');
+        $this->postPaymentJson($url, $request)->assertCreated()->assertJsonPath('data.id', $id);
+        $this->postPaymentJson($url, [...$request, 'amount_cents' => 300])->assertConflict();
         $this->getJson('/api/v1/cash-wallet')->assertOk()->assertJsonPath('data.available_balance_cents', 600)
             ->assertJsonPath('data.held_balance_cents', 400);
         $this->getJson('/api/v1/pix-withdrawals')->assertOk()->assertJsonPath('total', 0);
@@ -113,7 +113,7 @@ class CashWithdrawalTest extends TestCase
         $this->assertTrue($order->refresh()->rejection_deducted);
         $this->assertDatabaseMissing('cash_balance_entries', ['source' => 'withdrawal_refund', 'source_id' => $id]);
 
-        $cancelled = $this->postJson($url, ['request_id' => (string) Str::uuid(), 'amount_cents' => 150])
+        $cancelled = $this->postPaymentJson($url, ['request_id' => (string) Str::uuid(), 'amount_cents' => 150])
             ->assertCreated()->json('data.id');
         $cancelledOrder = PixWithdrawal::findOrFail($cancelled);
         $orders->cancel($cancelledOrder, $operator);
@@ -124,7 +124,7 @@ class CashWithdrawalTest extends TestCase
         $this->assertDatabaseHas('cash_balance_entries', ['source' => 'withdrawal_refund', 'source_id' => $cancelled, 'amount_cents' => 150]);
 
         $this->travel(1)->minutes();
-        $id = $this->postJson($url, ['request_id' => (string) Str::uuid(), 'amount_cents' => 250])->assertCreated()->json('data.id');
+        $id = $this->postPaymentJson($url, ['request_id' => (string) Str::uuid(), 'amount_cents' => 250])->assertCreated()->json('data.id');
         $order = PixWithdrawal::findOrFail($id);
         $orders->approve($order, $operator);
         $this->assertDatabaseEmpty('pix_tasks');
@@ -143,7 +143,7 @@ class CashWithdrawalTest extends TestCase
     {
         config(['services.pix.driver' => 'simulator']);
         [$member, $operator] = $this->scenario();
-        $id = $this->postJson('/api/v1/cash-wallet/withdrawals', [
+        $id = $this->postPaymentJson('/api/v1/cash-wallet/withdrawals', [
             'request_id' => (string) Str::uuid(), 'amount_cents' => 250,
         ])->assertCreated()->json('data.id');
         $order = PixWithdrawal::findOrFail($id);
@@ -166,7 +166,7 @@ class CashWithdrawalTest extends TestCase
     {
         config(['services.pix.driver' => 'disabled']);
         [$member, $operator] = $this->scenario();
-        $id = $this->postJson('/api/v1/cash-wallet/withdrawals', [
+        $id = $this->postPaymentJson('/api/v1/cash-wallet/withdrawals', [
             'request_id' => (string) Str::uuid(), 'amount_cents' => 250,
         ])->assertCreated()->json('data.id');
         $order = PixWithdrawal::findOrFail($id);
@@ -236,7 +236,7 @@ class CashWithdrawalTest extends TestCase
         $operator = User::factory()->create();
         $operator->forceFill(['panel_enabled' => true])->save();
         $operator->roles()->attach(AdminRole::create(['name' => '提现审核', 'permissions' => ['pix.view', 'pix.review']]));
-        $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
+        $this->actingAsPaymentMember($member)->withSession(['member_session_version' => 0]);
 
         return [$member, $operator];
     }

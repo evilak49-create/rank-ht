@@ -116,7 +116,7 @@ class RedPacketTest extends TestCase
         config(['services.pix.driver' => 'simulator']);
         $member = Member::create(['phone' => '11912345678', 'password' => 'member-password']);
         $this->getJson('/api/v1/red-packets/summary')->assertUnauthorized();
-        $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
+        $this->actingAsPaymentMember($member)->withSession(['member_session_version' => 0]);
         $this->getJson('/api/v1/red-packets/summary')->assertOk()->assertExactJson(['data' => null]);
         $this->assertNull($member->fresh()->invite_code);
         $open = ['request_id' => (string) Str::uuid()];
@@ -132,7 +132,7 @@ class RedPacketTest extends TestCase
         $this->putJson('/api/v1/pix-account', ['cpf' => '529.982.247-25', 'recipient_name' => 'Nome De Teste'])->assertOk()->assertJsonPath('data.masked_cpf', '***.***.***-25')
             ->assertJsonPath('data.cpf', '52998224725');
         $this->getJson('/api/v1/pix-account')->assertOk()->assertJsonPath('data.cpf', '52998224725');
-        $this->postJson('/api/v1/pix-withdrawals', $request)->assertConflict();
+        $this->postPaymentJson('/api/v1/pix-withdrawals', $request)->assertConflict();
 
         $invite = $this->getJson('/api/v1/red-packets')->assertOk()->json('data');
         $inviteCode = $invite['invite_code'];
@@ -159,8 +159,8 @@ class RedPacketTest extends TestCase
         $this->assertGreaterThan(0, $latestCredit);
         $this->getJson('/api/v1/red-packets')->assertOk()
             ->assertJsonPath('data.round.latest_invite_reward_cents', $latestCredit);
-        $withdrawal = $this->postJson('/api/v1/pix-withdrawals', $request)->assertCreated()->assertJsonPath('data.amount_cents', 10000)->json('data.id');
-        $this->postJson('/api/v1/pix-withdrawals', $request)->assertCreated()->assertJsonPath('data.id', $withdrawal);
+        $withdrawal = $this->postPaymentJson('/api/v1/pix-withdrawals', $request)->assertCreated()->assertJsonPath('data.amount_cents', 10000)->json('data.id');
+        $this->postPaymentJson('/api/v1/pix-withdrawals', $request)->assertCreated()->assertJsonPath('data.id', $withdrawal);
         $this->putJson('/api/v1/pix-account', ['cpf' => '11144477735', 'recipient_name' => 'Outro Nome'])->assertOk();
         $order = PixWithdrawal::findOrFail($withdrawal);
         $this->assertSame('52998224725', $order->cpf_snapshot);
@@ -405,9 +405,9 @@ class RedPacketTest extends TestCase
     {
         config(['services.pix.driver' => 'simulator', 'services.pix.simulator_callback_key' => str_repeat('k', 32)]);
         $member = Member::create(['phone' => '11912345678', 'password' => 'member-password']);
-        $this->actingAs($member, 'member')->withSession(['member_session_version' => 0, '_token' => 'test-csrf-token']);
+        $this->actingAsPaymentMember($member)->withSession(['member_session_version' => 0, '_token' => 'test-csrf-token']);
         $this->app->instance('env', 'production');
-        $this->postJson('/api/v1/pix-withdrawals', ['request_id' => (string) Str::uuid(), '_token' => 'test-csrf-token'])
+        $this->postPaymentJson('/api/v1/pix-withdrawals', ['request_id' => (string) Str::uuid(), '_token' => 'test-csrf-token'])
             ->assertServiceUnavailable();
         $this->postJson('/api/v1/pix/simulator-callback')->assertNotFound();
         $this->assertDatabaseEmpty('pix_withdrawals');
