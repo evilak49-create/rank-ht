@@ -13,20 +13,35 @@ class RescuePacketController extends Controller
     public function index(Request $request): JsonResponse
     {
         $dates = RecordDateRange::fromRequest($request);
-        $filters = $request->validate(['platform_name' => ['nullable', 'string', 'max:120']]);
+        $filters = $request->validate([
+            'platform_name' => ['nullable', 'string', 'max:120'],
+            'platform_name_exact' => ['nullable', 'string', 'max:120'],
+        ]);
         $query = RescuePacket::query()->where('member_id', $request->user()->id);
+        $pendingOnly = $request->boolean('pending_only');
+        $platformNames = $pendingOnly ? [] : (clone $query)
+            ->where(fn ($visible) => $visible->whereNotNull('opened_at')->orWhere('release_at', '<=', now()))
+            ->distinct()->orderBy('platform_name')->pluck('platform_name');
+        $exactName = trim($filters['platform_name_exact'] ?? '');
         $name = trim($filters['platform_name'] ?? '');
-        if ($name !== '') {
+        if ($exactName !== '') {
+            $query->where('platform_name', $exactName);
+        } elseif ($name !== '') {
             $pattern = '%'.strtr($name, ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
             $query->whereRaw("LOWER(platform_name) LIKE LOWER(?) ESCAPE '!'", [$pattern]);
         }
         $pending = $dates->apply(clone $query, 'release_at')->whereNull('opened_at')->where('release_at', '<=', now())
             ->orderBy('release_at')->orderBy('id')->get()->map(fn (RescuePacket $packet) => $this->item($packet));
-        $records = $request->boolean('pending_only') ? null : $dates->apply($query, 'opened_at')->whereNotNull('opened_at')
+        $records = $pendingOnly ? null : $dates->apply($query, 'opened_at')->whereNotNull('opened_at')
             ->latest('opened_at')->orderByDesc('id')->paginate(20)->appends($dates->filters + $filters)
             ->through(fn (RescuePacket $packet) => $this->item($packet));
 
-        return response()->json(compact('pending', 'records'))->header('Cache-Control', 'private, no-store');
+        $payload = compact('pending', 'records');
+        if (! $pendingOnly) {
+            $payload['platform_names'] = $platformNames;
+        }
+
+        return response()->json($payload)->header('Cache-Control', 'private, no-store');
     }
 
     public function open(Request $request, RescuePackets $packets, int $packet): JsonResponse

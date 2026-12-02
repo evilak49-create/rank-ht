@@ -31,14 +31,21 @@ class RescuePacketTest extends TestCase
         $packet(3, 'AlphaBET', '2026-12-01 02:59:59');
         $packet(4, 'AlphaBET', '2026-12-01 03:00:00', '2026-12-02 03:00:00');
         $packet(5, 'OtherBET', '2026-12-01 03:00:00');
-        $packet(6, 'AlphaBET', '2026-12-01 03:00:00', owner: $other);
-        $packet(7, 'AlphaBET', '2026-12-03 03:00:00');
+        $packet(6, 'HiddenMemberBET', '2026-12-01 03:00:00', owner: $other);
+        $packet(7, 'FutureBET', '2026-12-03 03:00:00');
         $literal = $packet(8, '100%BET', '2026-12-01 03:00:00');
         $filtered = '/api/v1/rescue-packets?platform_name=alphab&date_from=2026-12-01&date_to=2026-12-01';
 
         $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
-        $this->getJson($filtered)->assertOk()
+        $packet(29, 'AlphaBET Plus', '2026-12-01 03:00:00');
+        $packet(30, 'HistoryBET', '2026-11-10 03:00:00', '2026-11-10 10:00:00');
+        $this->getJson('/api/v1/rescue-packets?platform_name_exact=AlphaBET&date_from=2026-12-01&date_to=2026-12-01')
+            ->assertOk()->assertJsonPath('platform_names', ['100%BET', 'AlphaBET', 'AlphaBET Plus', 'HistoryBET', 'OtherBET'])
             ->assertJsonCount(1, 'pending')->assertJsonPath('pending.0.id', $pending->id)
+            ->assertJsonCount(1, 'records.data')->assertJsonPath('records.data.0.id', $record->id);
+
+        $this->getJson($filtered)->assertOk()
+            ->assertJsonCount(2, 'pending')->assertJsonPath('pending.0.id', $pending->id)
             ->assertJsonCount(1, 'records.data')->assertJsonPath('records.data.0.id', $record->id)
             ->assertJsonPath('records.total', 1);
 
@@ -51,7 +58,7 @@ class RescuePacketTest extends TestCase
         $this->getJson('/api/v1/rescue-packets?platform_name=%25')->assertOk()
             ->assertJsonCount(1, 'pending')->assertJsonPath('pending.0.id', $literal->id);
         $this->getJson('/api/v1/rescue-packets?pending_only=1')->assertOk()
-            ->assertJsonCount(4, 'pending')->assertJsonPath('records', null);
+            ->assertJsonCount(5, 'pending')->assertJsonPath('records', null)->assertJsonMissingPath('platform_names');
         $this->getJson('/api/v1/rescue-packets?date_from=2026-12-02&date_to=2026-12-01')
             ->assertUnprocessable()->assertJsonValidationErrors('date_to');
     }
