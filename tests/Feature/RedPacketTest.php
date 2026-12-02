@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Filament\Resources\MemberResource\Pages\ListMembers;
 use App\Filament\Resources\PixWithdrawalResource\Pages\ListPixWithdrawals;
 use App\Filament\Resources\RedPacketRoundResource\Pages\ListRedPacketRounds;
 use App\Jobs\DeliverPixWithdrawal;
@@ -13,6 +14,7 @@ use App\Models\Platform;
 use App\Models\PlatformBinding;
 use App\Models\RedPacketInvite;
 use App\Models\RedPacketRule;
+use App\Models\SiteDomain;
 use App\Models\User;
 use App\RedPackets\InvitationRewards;
 use App\RedPackets\PixChannel;
@@ -63,6 +65,49 @@ class RedPacketTest extends TestCase
         $packets->saveInviteRequirements(['binding', 'deposit'], $operator);
         $this->postJson('/api/v1/red-packets/claim/invite', ['request_id' => (string) Str::uuid()])
             ->assertOk()->assertJsonPath('data.claims.pending_invites', 0);
+    }
+
+    public function test_invitation_url_uses_a_configured_channel_domain(): void
+    {
+        $member = Member::create(['phone' => '11900000970', 'password' => 'member-password'])->refresh();
+        $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
+        $path = '/?invite_code='.app(RedPackets::class)->inviteCode($member).'#register/invite';
+
+        SiteDomain::create(['host' => 'install.example.test', 'purpose' => SiteDomain::PWA]);
+        $this->getJson('/api/v1/red-packets')->assertOk()->assertJsonPath('data.invite_url', $path);
+
+        SiteDomain::create(['host' => 'share-one.example.test', 'purpose' => SiteDomain::CHANNEL]);
+        $this->getJson('/api/v1/red-packets')->assertOk()
+            ->assertJsonPath('data.invite_url', 'https://share-one.example.test'.$path);
+
+        SiteDomain::create(['host' => 'share-two.example.test', 'purpose' => SiteDomain::CHANNEL]);
+        $url = $this->getJson('/api/v1/red-packets')->assertOk()->json('data.invite_url');
+        $this->assertContains($url, ['https://share-one.example.test'.$path, 'https://share-two.example.test'.$path]);
+    }
+
+    public function test_member_table_counts_direct_invitations_and_uses_the_current_reward_conditions(): void
+    {
+        $owner = Member::create(['phone' => '11900000971', 'password' => 'member-password']);
+        $invitees = [];
+        foreach (range(72, 76) as $suffix) {
+            $invitees[] = Member::create(['phone' => '119000009'.$suffix, 'password' => 'member-password']);
+        }
+        [$qualified, $bindingOnly, $registered, $settled, $indirect] = $invitees;
+        foreach ([$qualified, $bindingOnly, $registered, $settled] as $invitee) {
+            RedPacketInvite::create(['inviter_id' => $owner->id, 'invitee_id' => $invitee->id]);
+        }
+        RedPacketInvite::create(['inviter_id' => $qualified->id, 'invitee_id' => $indirect->id]);
+        RedPacketInvite::where('invitee_id', $settled->id)->update(['settled_at' => now()]);
+        $this->inviteDeposit($this->inviteBinding($qualified));
+        $this->inviteBinding($bindingOnly);
+
+        $operator = $this->operator(['members.view', 'red-packets.manage']);
+        $this->actingAs($operator, 'web')->get('/admin/members')->assertOk();
+        Livewire::test(ListMembers::class)
+            ->assertTableColumnStateSet('invite_counts', '4 / 2', $owner)
+            ->assertTableColumnStateSet('invite_counts', '0 / 0', $registered);
+        app(RedPackets::class)->saveInviteRequirements(['binding'], $operator);
+        Livewire::test(ListMembers::class)->assertTableColumnStateSet('invite_counts', '4 / 3', $owner);
     }
 
     private function inviteBinding(Member $member): PlatformBinding

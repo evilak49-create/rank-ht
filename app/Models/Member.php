@@ -41,6 +41,11 @@ class Member extends Authenticatable
         return $this->hasOne(RedPacketInvite::class, 'invitee_id');
     }
 
+    public function sentInvitations(): HasMany
+    {
+        return $this->hasMany(RedPacketInvite::class, 'inviter_id');
+    }
+
     public function platforms(): BelongsToMany
     {
         return $this->belongsToMany(Platform::class, 'platform_bindings');

@@ -6,6 +6,7 @@ use App\Activities\RecordDateRange;
 use App\Models\RedPacketInvite;
 use App\Models\RedPacketRound;
 use App\Models\RedPacketRule;
+use App\Models\SiteDomain;
 use App\RedPackets\InvitationRewards;
 use App\RedPackets\RedPacketClaims;
 use App\RedPackets\RedPackets;
@@ -19,10 +20,12 @@ class RedPacketController extends Controller
     {
         $member = $request->user();
         $code = $packets->inviteCode($member);
+        $host = SiteDomain::query()->where('purpose', SiteDomain::CHANNEL)->inRandomOrder()->value('host');
+        $invitePath = '/?invite_code='.$code.'#register/invite';
         $round = RedPacketRound::query()->whereBelongsTo($member)->whereNull('closed_at')->first();
 
         return response()->json(['data' => [
-            'invite_code' => $code, 'invite_url' => '/?invite_code='.$code.'#register/invite',
+            'invite_code' => $code, 'invite_url' => $host === null ? $invitePath : 'https://'.$host.$invitePath,
             'round' => $round === null ? null : $this->round($round),
             'claims' => $claims->status($member),
             'page_copy' => $packets->pageCopy(),

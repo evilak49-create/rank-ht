@@ -9,8 +9,10 @@ use App\Filament\Resources\MemberResource\Pages\ViewMember;
 use App\Filament\Resources\MemberResource\RelationManagers\PlatformBindingsRelationManager;
 use App\Members\MemberAdministration;
 use App\Models\Member;
+use App\Models\RedPacketRule;
 use App\Models\User;
 use App\Points\PointRules;
+use App\RedPackets\InvitationRewards;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\ViewAction;
@@ -61,7 +63,17 @@ class MemberResource extends Resource
     {
         return $table
             ->defaultSort('id', 'desc')
-            ->modifyQueryUsing(fn (Builder $query): Builder => $query->with(['promotionChannel', 'promotionInvitation.inviter']))
+            ->modifyQueryUsing(function (Builder $query): Builder {
+                $rule = RedPacketRule::query()->latest('id')->firstOrFail();
+                $invitations = app(InvitationRewards::class);
+
+                return $query->with(['promotionChannel', 'promotionInvitation.inviter'])->withCount([
+                    'sentInvitations',
+                    'sentInvitations as effective_invitations_count' => fn (Builder $invites): Builder =>
+                        $invites->where(fn (Builder $eligible): Builder =>
+                            $invitations->eligible($eligible, $rule)->orWhereNotNull('settled_at')),
+                ]);
+            })
             ->columns([
                 TextColumn::make('id')->label('ID')->sortable()
                     ->searchable(query: fn (Builder $query, string $search): Builder => $query->where('id', ctype_digit($search) ? $search : 0)),
@@ -69,6 +81,8 @@ class MemberResource extends Resource
                     ->searchable(query: fn (Builder $query, string $search): Builder => $query->where('phone', $search)),
                 ViewColumn::make('promotion_source')->label('渠道 / 代理')
                     ->view('filament.tables.member-promotion-source'),
+                TextColumn::make('invite_counts')->label('邀请人数 / 有效人数')
+                    ->state(fn (Member $record): string => $record->sent_invitations_count.' / '.$record->effective_invitations_count),
                 TextColumn::make('created_at')->label('注册时间')->dateTime()->sortable(),
                 TextColumn::make('last_login_at')->label('最后登录时间')->dateTime()->sortable(),
                 TextColumn::make('platforms.name')->label('绑定平台')->badge(),
