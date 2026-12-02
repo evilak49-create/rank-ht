@@ -67,14 +67,18 @@ class RedPacketTest extends TestCase
             ->assertOk()->assertJsonPath('data.claims.pending_invites', 0);
     }
 
-    public function test_invitation_url_uses_a_configured_channel_domain(): void
+    public function test_invitation_url_prefers_channel_domains_then_configured_install_domains(): void
     {
         $member = Member::create(['phone' => '11900000970', 'password' => 'member-password'])->refresh();
         $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
         $path = '/?invite_code='.app(RedPackets::class)->inviteCode($member).'#register/invite';
 
-        SiteDomain::create(['host' => 'install.example.test', 'purpose' => SiteDomain::PWA]);
+        SiteDomain::query()->delete();
         $this->getJson('/api/v1/red-packets')->assertOk()->assertJsonPath('data.invite_url', $path);
+
+        SiteDomain::create(['host' => 'install.example.test', 'purpose' => SiteDomain::PWA]);
+        $this->getJson('/api/v1/red-packets')->assertOk()
+            ->assertJsonPath('data.invite_url', 'https://install.example.test'.$path);
 
         SiteDomain::create(['host' => 'share-one.example.test', 'purpose' => SiteDomain::CHANNEL]);
         $this->getJson('/api/v1/red-packets')->assertOk()
@@ -181,7 +185,7 @@ class RedPacketTest extends TestCase
 
         $invite = $this->getJson('/api/v1/red-packets')->assertOk()->json('data');
         $inviteCode = $invite['invite_code'];
-        $this->assertSame('/?invite_code='.$inviteCode.'#register/invite', $invite['invite_url']);
+        $this->assertStringEndsWith('/?invite_code='.$inviteCode.'#register/invite', $invite['invite_url']);
         for ($index = 0; $index < 12; $index++) {
             $invitee = Member::create(['phone' => (string) (11912345000 + $index), 'password' => 'member-password']);
             app(InvitationRewards::class)->register($invitee, $inviteCode);
