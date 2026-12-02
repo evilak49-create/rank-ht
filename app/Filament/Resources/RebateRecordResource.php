@@ -43,9 +43,9 @@ class RebateRecordResource extends Resource
             TextColumn::make('period_start')->label('结算起始时间')->state(fn (RebateRecord $record) => $record->periodTime(true))->dateTime('Y-m-d H:i:s')->placeholder('—'),
             TextColumn::make('period_end')->label('结算结束时间')->state(fn (RebateRecord $record) => $record->periodTime(false))->dateTime('Y-m-d H:i:s')->placeholder('—'),
             TextColumn::make('platform_name')->label('平台')->searchable()->placeholder('—'),
-            TextColumn::make('period_deposit')->label('期间充值金额')->state(fn (RebateRecord $record) => $record->calculation['deposit_cents'] ?? null)
+            TextColumn::make('period_deposit')->label('期间充值金额')
                 ->formatStateUsing(self::money(...))->placeholder('—'),
-            TextColumn::make('period_wager')->label('期间打码量')->state(fn (RebateRecord $record) => $record->periodWager())
+            TextColumn::make('period_wager')->label('期间打码量')
                 ->formatStateUsing(self::money(...))->placeholder('—'),
             TextColumn::make('settlement_percent')->label('结算比例')->state(fn (RebateRecord $record) => $record->settlementPercent())->placeholder('—')
                 ->tooltip(fn (RebateRecord $record): ?string => isset($record->calculation['trigger_deposit_cents'])
@@ -61,7 +61,7 @@ class RebateRecordResource extends Resource
             ])->query(fn (Builder $query, array $data): Builder => $query
                 ->when($data['from'] ?? null, fn (Builder $q, string $time): Builder => $q->where('settled_at', '>=', $time))
                 ->when($data['until'] ?? null, fn (Builder $q, string $time): Builder => $q->where('settled_at', '<=', $time))),
-        ]);
+        ])->header(fn (ListRecords $livewire) => view('filament.details.rebate-record-summary', RebateRecord::summarize($livewire->getFilteredTableQuery())));
     }
 
     private static function money(int|string $state): string

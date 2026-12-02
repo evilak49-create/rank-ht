@@ -123,12 +123,14 @@ class AdminNavigationTest extends TestCase
         RescuePacket::create($platformSnapshot + ['point_quote_id' => $unconfirmed->id, 'business_day' => '2026-11-29',
             'amount_cents' => 999, 'release_at' => now()->addMinute(), 'calculation' => []]);
 
-        $this->get('/admin/rebate-records')->assertOk()->assertSee('结算起始时间')->assertSee('期间打码量');
+        $this->get('/admin/rebate-records')->assertOk()->assertSee('结算起始时间')->assertSee('期间打码量')
+            ->assertSee('总返利')->assertSee('总红包')->assertSee('R$ 471.00')->assertSee('R$ 1130.00');
         $rows = RebateRecord::history()->orderByDesc('settled_at')->get();
         $this->assertSame(['RP-'.$packet->id, 'RB-'.$quote->id, 'RF-'.$claim->id], $rows->modelKeys());
         Livewire::test(ListRebateRecords::class)->searchTable($member->phone)
             ->filterTable('settled_at', ['from' => '2026-11-28 12:00:00', 'until' => '2026-11-28 12:01:00'])
             ->assertCanSeeTableRecords($rows->take(2))->assertCanNotSeeTableRecords($rows->slice(2))
+            ->assertSee('R$ 311.00')->assertSee('R$ 719.00')->assertDontSee('R$ 471.00')
             ->filterTable('source', 'rescue_packet')
             ->assertCanSeeTableRecords($rows->take(1))->assertCanNotSeeTableRecords($rows->slice(1))
             ->assertSee('R$ 160.00')->assertSee('R$ 411.00')->assertSee('4%')->assertSee('R$ 6.00');
