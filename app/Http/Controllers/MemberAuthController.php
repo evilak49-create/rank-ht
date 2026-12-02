@@ -77,7 +77,7 @@ class MemberAuthController extends Controller
         $data = $this->validatePhone($request, [
             ...$this->challengeRules($mode),
             'password' => MemberPassword::RULE,
-            'invite_code' => ['nullable', 'string', 'regex:/\A[0-9a-fA-F]{32}\z/'],
+            'invite_code' => ['nullable', 'string', 'regex:/\A(?:[1-9][0-9]{0,18}|[0-9a-fA-F]{32})\z/'],
         ]);
         MemberPassword::validateBytes($data['password']);
         if ($mode === 'image') {

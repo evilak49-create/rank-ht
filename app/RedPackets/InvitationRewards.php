@@ -17,7 +17,14 @@ class InvitationRewards
     public function register(Member $invitee, string $code): void
     {
         DB::transaction(function () use ($invitee, $code): void {
-            $inviter = Member::query()->where('invite_code', strtolower($code))->lockForUpdate()->first();
+            $query = Member::query();
+            if (strlen($code) <= 19 && ctype_digit($code)) {
+                $id = filter_var($code, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                $query->whereKey($id === false ? null : $id);
+            } else {
+                $query->where('invite_code', strtolower($code));
+            }
+            $inviter = $query->lockForUpdate()->first();
             if ($inviter === null || $inviter->is($invitee)) {
                 throw ValidationException::withMessages(['invite_code' => '邀请链接无效。']);
             }

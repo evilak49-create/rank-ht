@@ -71,12 +71,12 @@ class RedPacketTest extends TestCase
     {
         $member = Member::create(['phone' => '11900000970', 'password' => 'member-password'])->refresh();
         $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
-        $token = strtr(rtrim(base64_encode(hex2bin(app(RedPackets::class)->inviteCode($member))), '='), '+/', '-_');
-        $this->assertSame(22, strlen($token));
-        $path = '/#i/'.$token;
+        $path = '/#i/'.$member->id;
 
         SiteDomain::query()->delete();
-        $this->getJson('/api/v1/red-packets')->assertOk()->assertJsonPath('data.invite_url', $path);
+        $this->getJson('/api/v1/red-packets')->assertOk()->assertJsonPath('data.invite_url', $path)
+            ->assertJsonPath('data.invite_code', (string) $member->id);
+        $this->assertNull($member->fresh()->invite_code);
 
         SiteDomain::create(['host' => 'install.example.test', 'purpose' => SiteDomain::PWA]);
         $this->getJson('/api/v1/red-packets')->assertOk()
@@ -187,8 +187,8 @@ class RedPacketTest extends TestCase
 
         $invite = $this->getJson('/api/v1/red-packets')->assertOk()->json('data');
         $inviteCode = $invite['invite_code'];
-        $token = substr($invite['invite_url'], strrpos($invite['invite_url'], '/#i/') + 4);
-        $this->assertSame($inviteCode, bin2hex(base64_decode(strtr($token, '-_', '+/').'==')));
+        $this->assertSame((string) $member->id, $inviteCode);
+        $this->assertStringEndsWith('/#i/'.$member->id, $invite['invite_url']);
         for ($index = 0; $index < 12; $index++) {
             $invitee = Member::create(['phone' => (string) (11912345000 + $index), 'password' => 'member-password']);
             app(InvitationRewards::class)->register($invitee, $inviteCode);
@@ -402,11 +402,14 @@ class RedPacketTest extends TestCase
         $payload = ['phone' => '11912345678', 'password' => 'member-password', 'code' => $sms];
         $this->postJson('/api/v1/auth/register', $payload + ['invite_code' => str_repeat('a', 32)])
             ->assertUnprocessable()->assertJsonValidationErrors('invite_code');
-        $memberId = $this->postJson('/api/v1/auth/register', $payload + ['invite_code' => $code])->assertCreated()->json('id');
+        $this->postJson('/api/v1/auth/register', $payload + ['invite_code' => '9999999999999999999'])
+            ->assertUnprocessable()->assertJsonValidationErrors('invite_code');
+        $memberId = $this->postJson('/api/v1/auth/register', $payload + ['invite_code' => (string) $owner->id])
+            ->assertCreated()->json('id');
         $invitee = Member::findOrFail($memberId);
         app(InvitationRewards::class)->register($invitee, $code);
         $this->inviteDeposit($this->inviteBinding($invitee));
-        $this->assertDatabaseHas('red_packet_invites', ['invitee_id' => $memberId, 'settled_at' => null]);
+        $this->assertDatabaseHas('red_packet_invites', ['inviter_id' => $owner->id, 'invitee_id' => $memberId, 'settled_at' => null]);
         Auth::forgetGuards();
         $this->actingAs($owner, 'member')->withSession(['member_session_version' => 0]);
         $this->postJson('/api/v1/red-packets/claim/invite', ['request_id' => (string) Str::uuid()])->assertOk();

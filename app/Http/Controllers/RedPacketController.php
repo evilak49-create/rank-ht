@@ -19,11 +19,10 @@ class RedPacketController extends Controller
     public function index(Request $request, RedPackets $packets, RedPacketClaims $claims): JsonResponse
     {
         $member = $request->user();
-        $code = $packets->inviteCode($member);
+        $code = (string) $member->getKey();
         $host = SiteDomain::query()->where('purpose', SiteDomain::CHANNEL)->inRandomOrder()->value('host')
             ?? SiteDomain::query()->where('purpose', SiteDomain::PWA)->inRandomOrder()->value('host');
-        $token = strtr(rtrim(base64_encode(hex2bin($code)), '='), '+/', '-_');
-        $invitePath = '/#i/'.$token;
+        $invitePath = '/#i/'.$code;
         $round = RedPacketRound::query()->whereBelongsTo($member)->whereNull('closed_at')->first();
 
         return response()->json(['data' => [
