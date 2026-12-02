@@ -22,7 +22,8 @@ class RedPacketController extends Controller
         $code = $packets->inviteCode($member);
         $host = SiteDomain::query()->where('purpose', SiteDomain::CHANNEL)->inRandomOrder()->value('host')
             ?? SiteDomain::query()->where('purpose', SiteDomain::PWA)->inRandomOrder()->value('host');
-        $invitePath = '/?invite_code='.$code.'#register/invite';
+        $token = strtr(rtrim(base64_encode(hex2bin($code)), '='), '+/', '-_');
+        $invitePath = '/#i/'.$token;
         $round = RedPacketRound::query()->whereBelongsTo($member)->whereNull('closed_at')->first();
 
         return response()->json(['data' => [

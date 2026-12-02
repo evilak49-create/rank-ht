@@ -71,7 +71,9 @@ class RedPacketTest extends TestCase
     {
         $member = Member::create(['phone' => '11900000970', 'password' => 'member-password'])->refresh();
         $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
-        $path = '/?invite_code='.app(RedPackets::class)->inviteCode($member).'#register/invite';
+        $token = strtr(rtrim(base64_encode(hex2bin(app(RedPackets::class)->inviteCode($member))), '='), '+/', '-_');
+        $this->assertSame(22, strlen($token));
+        $path = '/#i/'.$token;
 
         SiteDomain::query()->delete();
         $this->getJson('/api/v1/red-packets')->assertOk()->assertJsonPath('data.invite_url', $path);
@@ -185,7 +187,8 @@ class RedPacketTest extends TestCase
 
         $invite = $this->getJson('/api/v1/red-packets')->assertOk()->json('data');
         $inviteCode = $invite['invite_code'];
-        $this->assertStringEndsWith('/?invite_code='.$inviteCode.'#register/invite', $invite['invite_url']);
+        $token = substr($invite['invite_url'], strrpos($invite['invite_url'], '/#i/') + 4);
+        $this->assertSame($inviteCode, bin2hex(base64_decode(strtr($token, '-_', '+/').'==')));
         for ($index = 0; $index < 12; $index++) {
             $invitee = Member::create(['phone' => (string) (11912345000 + $index), 'password' => 'member-password']);
             app(InvitationRewards::class)->register($invitee, $inviteCode);
