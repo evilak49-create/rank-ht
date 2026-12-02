@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Activities\RecordDateRange;
 use App\Models\RescuePacket;
 use App\Points\RescuePackets;
 use Illuminate\Http\JsonResponse;
@@ -11,11 +12,19 @@ class RescuePacketController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        $dates = RecordDateRange::fromRequest($request);
+        $filters = $request->validate(['platform_name' => ['nullable', 'string', 'max:120']]);
         $query = RescuePacket::query()->where('member_id', $request->user()->id);
-        $pending = (clone $query)->whereNull('opened_at')->where('release_at', '<=', now())
+        $name = trim($filters['platform_name'] ?? '');
+        if ($name !== '') {
+            $pattern = '%'.strtr($name, ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
+            $query->whereRaw("LOWER(platform_name) LIKE LOWER(?) ESCAPE '!'", [$pattern]);
+        }
+        $pending = $dates->apply(clone $query, 'release_at')->whereNull('opened_at')->where('release_at', '<=', now())
             ->orderBy('release_at')->orderBy('id')->get()->map(fn (RescuePacket $packet) => $this->item($packet));
-        $records = $request->boolean('pending_only') ? null : $query->whereNotNull('opened_at')
-            ->latest('opened_at')->orderByDesc('id')->paginate(20)->through(fn (RescuePacket $packet) => $this->item($packet));
+        $records = $request->boolean('pending_only') ? null : $dates->apply($query, 'opened_at')->whereNotNull('opened_at')
+            ->latest('opened_at')->orderByDesc('id')->paginate(20)->appends($dates->filters + $filters)
+            ->through(fn (RescuePacket $packet) => $this->item($packet));
 
         return response()->json(compact('pending', 'records'))->header('Cache-Control', 'private, no-store');
     }
