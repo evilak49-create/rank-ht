@@ -124,11 +124,16 @@ class AdminNavigationTest extends TestCase
             'amount_cents' => 999, 'release_at' => now()->addMinute(), 'calculation' => []]);
 
         $this->get('/admin/rebate-records')->assertOk()->assertSee('结算起始时间')->assertSee('期间打码量')
-            ->assertSee('总返利')->assertSee('总红包')->assertSee('R$ 471.00')->assertSee('R$ 1130.00');
+            ->assertSee('总返利')->assertSee('总红包')->assertSee('R$ 471.00')->assertSee('R$ 1130.00')
+            ->assertSeeInOrder(['今天', '昨天', '最近 7 天', '最近 30 天', '返利统计']);
         $rows = RebateRecord::history()->orderByDesc('settled_at')->get();
         $this->assertSame(['RP-'.$packet->id, 'RB-'.$quote->id, 'RF-'.$claim->id], $rows->modelKeys());
         Livewire::test(ListRebateRecords::class)->searchTable($member->phone)
-            ->filterTable('settled_at', ['from' => '2026-11-28 12:00:00', 'until' => '2026-11-28 12:01:00'])
+            ->call('useSettlementPreset', 'today')->assertCanNotSeeTableRecords($rows)
+            ->call('useSettlementPreset', 'yesterday')->assertCanSeeTableRecords($rows)->assertSee('R$ 471.00')
+            ->call('useSettlementPreset', 'week')->assertSet('rangeFrom', '2026-11-23T00:00:00')
+            ->call('useSettlementPreset', 'month')->assertSet('rangeFrom', '2026-10-31T00:00:00')
+            ->set('rangeFrom', '2026-11-28T09:00')->set('rangeUntil', '2026-11-28T09:01')->call('applySettlementRange')
             ->assertCanSeeTableRecords($rows->take(2))->assertCanNotSeeTableRecords($rows->slice(2))
             ->assertSee('R$ 311.00')->assertSee('R$ 719.00')->assertDontSee('R$ 471.00')
             ->filterTable('source', 'rescue_packet')

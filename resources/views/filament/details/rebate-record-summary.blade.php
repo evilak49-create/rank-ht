@@ -3,6 +3,32 @@
 @endphp
 
 <section class="rebate-summary" aria-labelledby="rebate-summary-title">
+    <div class="rebate-time-filter" aria-label="按结算时间筛选">
+        <div class="rebate-time-heading">
+            <h2>结算时间</h2>
+            <span>{{ $timezone }}</span>
+        </div>
+        <div class="rebate-time-presets" role="group" aria-label="快捷时间范围">
+            @foreach ($presets as $key => $label)
+                <button type="button" wire:click="useSettlementPreset('{{ $key }}')" wire:loading.attr="disabled"
+                    wire:target="useSettlementPreset,applySettlementRange,clearSettlementRange" aria-pressed="{{ $activePreset === $key ? 'true' : 'false' }}">
+                    {{ $label }}
+                </button>
+            @endforeach
+        </div>
+        <form class="rebate-time-range" wire:submit="applySettlementRange">
+            <label>开始时间<input type="datetime-local" step="1" wire:model="rangeFrom"></label>
+            <label>结束时间<input type="datetime-local" step="1" wire:model="rangeUntil"></label>
+            <div class="rebate-time-actions">
+                <x-filament::button type="submit" size="sm">查询</x-filament::button>
+                <x-filament::button type="button" size="sm" color="gray" wire:click="clearSettlementRange">清除</x-filament::button>
+            </div>
+            @if ($errors->has('rangeFrom') || $errors->has('rangeUntil'))
+                <p class="rebate-time-error" role="alert">{{ $errors->first('rangeFrom') ?: $errors->first('rangeUntil') }}</p>
+            @endif
+        </form>
+    </div>
+
     <h2 id="rebate-summary-title">返利统计</h2>
 
     <dl class="rebate-summary-totals">
@@ -15,7 +41,9 @@
     </dl>
 
     @if ($platforms->isNotEmpty())
-        <div class="rebate-summary-platforms" tabindex="0" role="region" aria-label="各平台返利及红包汇总">
+        <details class="rebate-summary-breakdown" x-data="{ expanded: false }" :open="expanded" @toggle="expanded = $el.open">
+            <summary>按平台汇总</summary>
+            <div class="rebate-summary-platforms" tabindex="0" role="region" aria-label="各平台返利及红包汇总">
             <table class="rebate-summary-platform-table">
                 <thead>
                     <tr>
@@ -34,7 +62,8 @@
                     @endforeach
                 </tbody>
             </table>
-        </div>
+            </div>
+        </details>
     @endif
 </section>
 
@@ -56,6 +85,25 @@
     }
 
     .rebate-summary h2 { margin: 0; font-size: 1.0625rem; font-weight: 700; }
+
+    .rebate-time-filter { display: grid; gap: .625rem; padding-bottom: .875rem; border-bottom: 1px solid var(--rebate-summary-line); }
+    .rebate-time-heading, .rebate-time-presets, .rebate-time-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+    .rebate-time-heading span { color: var(--rebate-summary-muted); font-size: .75rem; }
+    .rebate-time-presets button, .rebate-time-range input {
+        border: 1px solid var(--rebate-summary-line);
+        border-radius: .5rem;
+        background: var(--rebate-summary-panel);
+        padding: .375rem .625rem;
+        font-size: .875rem;
+    }
+    .rebate-time-presets button[aria-pressed='true'] { color: #075a43; background: #d1fae5; border-color: #34d399; font-weight: 700; }
+    .dark .rebate-time-presets button[aria-pressed='true'] { color: #a7f3d0; background: #183c33; border-color: #34d399; }
+    .rebate-time-range { display: flex; flex-wrap: wrap; align-items: end; gap: .625rem; }
+    .rebate-time-range label { min-width: 0; display: grid; gap: .25rem; font-size: .8125rem; }
+    .rebate-time-range input { width: 100%; min-width: 0; }
+    .dark .rebate-time-range input { color-scheme: dark; }
+    .rebate-time-error { flex-basis: 100%; margin: 0; color: #b91c1c; font-size: .8125rem; }
+    .dark .rebate-time-error { color: #fca5a5; }
 
     .rebate-summary-totals {
         display: grid;
@@ -94,12 +142,17 @@
         overflow-wrap: anywhere;
     }
 
+    .rebate-summary-breakdown {
+        border: 1px solid var(--rebate-summary-line);
+        border-radius: .625rem;
+    }
+    .rebate-summary-breakdown > summary { cursor: pointer; padding: .625rem .75rem; font-size: .875rem; font-weight: 600; }
     .rebate-summary-platforms {
         min-width: 0;
         max-height: 15rem;
         overflow: auto;
-        border: 1px solid var(--rebate-summary-line);
-        border-radius: .625rem;
+        border-top: 1px solid var(--rebate-summary-line);
+        border-radius: 0 0 .625rem .625rem;
     }
 
     .rebate-summary-platform-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: .875rem; }
