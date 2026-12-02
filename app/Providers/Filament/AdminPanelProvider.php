@@ -35,6 +35,7 @@ use App\Filament\Resources\PlatformReviewBatchResource;
 use App\Filament\Resources\PlatformReviewResource;
 use App\Filament\Resources\ProtectionClaimResource;
 use App\Filament\Resources\ProtectionTermResource;
+use App\Filament\Resources\RebateRecordResource;
 use App\Filament\Resources\RedPacketInviteResource;
 use App\Filament\Resources\RedPacketRoundResource;
 use App\Filament\Resources\SiteBannerResource;
@@ -89,6 +90,7 @@ class AdminPanelProvider extends PanelProvider
                 MemberResource::class, PromotionChannelResource::class, PlatformResource::class, PlatformReviewResource::class, PlatformReviewBatchResource::class,
                 SiteDomainResource::class,
                 CashBalanceEntryResource::class, PixPayoutResource::class, PixPayoutChannelResource::class,
+                RebateRecordResource::class,
                 MemberCheckinResource::class, BusinessTimezoneResource::class, PlatformFundOrderResource::class,
                 SiteBannerResource::class, AnnouncementResource::class, HelpArticleResource::class,
                 RedPacketRoundResource::class, RedPacketInviteResource::class, PixWithdrawalResource::class,

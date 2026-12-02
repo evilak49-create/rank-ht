@@ -6,9 +6,16 @@ use App\Auth\AdminPermissions;
 use App\Filament\Resources\CashBalanceEntryResource\Pages\ListCashBalanceEntries;
 use App\Filament\Resources\MemberResource\Pages\ListMembers;
 use App\Filament\Resources\PlatformResource\Pages\ListPlatforms;
+use App\Filament\Resources\RebateRecordResource\Pages\ListRecords as ListRebateRecords;
 use App\Models\AdminRole;
 use App\Models\Member;
 use App\Models\Platform;
+use App\Models\PlatformBinding;
+use App\Models\PointQuote;
+use App\Models\PointRule;
+use App\Models\RebateRecord;
+use App\Models\RescueFundClaim;
+use App\Models\RescuePacket;
 use App\Models\User;
 use Filament\Actions\ActionGroup;
 use Filament\Facades\Filament;
@@ -16,6 +23,7 @@ use Filament\Navigation\NavigationGroup;
 use Filament\Navigation\NavigationItem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -37,6 +45,7 @@ class AdminNavigationTest extends TestCase
         $this->get('/admin/rescue-packets')->assertOk()->assertDontSee('历史救援金');
         $this->assertContains('出款管理', $groups['资金管理']);
         $this->assertContains('三方渠道', $groups['资金管理']);
+        $this->assertContains('返利记录', $groups['资金管理']);
         $this->assertContains('对话列表', $groups['客服管理']);
         foreach (['返利配置', '救援配置', '商品管理', '商品订单', '积分流水', '保障资格'] as $entry) {
             $this->assertNotContains($entry, array_merge(...array_values($groups)));
@@ -58,6 +67,7 @@ class AdminNavigationTest extends TestCase
         $this->get('/admin/support-settings')->assertForbidden();
         $this->get('/admin/rescue-fund-configuration')->assertForbidden();
         $this->get('/admin/cash-balance-entries')->assertForbidden();
+        $this->get('/admin/rebate-records')->assertForbidden();
     }
 
     public function test_operator_can_find_and_filter_cash_entries(): void
@@ -82,6 +92,46 @@ class AdminNavigationTest extends TestCase
         $this->get('/admin/rebate-configuration')->assertOk();
         $this->get('/admin/cashback-settlements')->assertForbidden();
         $this->get('/admin/rescue-fund-claims')->assertForbidden();
+    }
+
+    public function test_rebate_records_show_completed_settlements_and_dispatched_packets_in_the_selected_time_window(): void
+    {
+        $this->travelTo(now()->setDate(2026, 11, 29)->setTime(12, 0));
+        $this->signInWith(['points.view']);
+        $member = Member::create(['phone' => '11912345678', 'password' => 'member-password']);
+        $platform = Platform::create(['name' => 'History Platform', 'promotion_url' => 'https://example.test', 'rating' => 5]);
+        $binding = PlatformBinding::create(['member_id' => $member->id, 'platform_id' => $platform->id,
+            'platform_account_id' => 'fixture', 'query_phone' => $member->phone, 'baseline_deposit_cents' => 0,
+            'baseline_valid_bet_cents' => 0, 'baseline_observed_at' => now()->subDays(2)]);
+        $keys = ['member_id' => $member->id, 'platform_id' => $platform->id, 'platform_binding_id' => $binding->id];
+        $start = ['observed_at' => '2026-11-27T12:00:00Z', 'valid_bet_cents' => 1000];
+        $end = ['observed_at' => '2026-11-28T12:00:00Z', 'valid_bet_cents' => 42100];
+        $quote = PointQuote::create($keys + ['point_rule_id' => PointRule::query()->value('id'), 'baseline_version' => 1,
+            'estimated_points' => 0, 'rebate_cents' => 151, 'eligibility' => 'eligible', 'expires_at' => now(),
+            'snapshot' => ['baseline_observed_at' => $start['observed_at'], 'observed_at' => $end['observed_at'],
+                'deposit_cents' => 15100, 'valid_bet_cents' => 30800, 'rebate_percent' => '1.000000']]);
+        $quote->forceFill(['confirmed_at' => now()->subDay()])->save();
+        $unconfirmed = $quote->replicate(['confirmed_at']);
+        $unconfirmed->save();
+        $platformSnapshot = $keys + ['platform_name' => $platform->name];
+        $claim = RescueFundClaim::create($platformSnapshot + ['amount_cents' => 320, 'credited_at' => now()->subDay()->subHour(),
+            'request_id' => (string) Str::uuid(), 'calculation' => ['deposit_cents' => 16000, 'settings' => ['percent_micros' => 2000000],
+                'period_start_snapshot' => $start, 'period_end_snapshot' => $end]]);
+        $packet = RescuePacket::create($platformSnapshot + ['point_quote_id' => $quote->id, 'business_day' => '2026-11-28',
+            'amount_cents' => 600, 'release_at' => now()->subDay()->addMinute(), 'calculation' => ['deposit_cents' => 16000,
+                'start' => $start, 'end' => $end, 'actual_percent_micros' => 1000000, 'maximum_percent_micros' => 5000000]]);
+        RescuePacket::create($platformSnapshot + ['point_quote_id' => $unconfirmed->id, 'business_day' => '2026-11-29',
+            'amount_cents' => 999, 'release_at' => now()->addMinute(), 'calculation' => []]);
+
+        $this->get('/admin/rebate-records')->assertOk()->assertSee('结算起始时间')->assertSee('期间打码量');
+        $rows = RebateRecord::history()->orderByDesc('settled_at')->get();
+        $this->assertSame(['RP-'.$packet->id, 'RB-'.$quote->id, 'RF-'.$claim->id], $rows->modelKeys());
+        Livewire::test(ListRebateRecords::class)->searchTable($member->phone)
+            ->filterTable('settled_at', ['from' => '2026-11-28 12:00:00', 'until' => '2026-11-28 12:01:00'])
+            ->assertCanSeeTableRecords($rows->take(2))->assertCanNotSeeTableRecords($rows->slice(2))
+            ->filterTable('source', 'rescue_packet')
+            ->assertCanSeeTableRecords($rows->take(1))->assertCanNotSeeTableRecords($rows->slice(1))
+            ->assertSee('R$ 160.00')->assertSee('R$ 411.00')->assertSee('4%')->assertSee('R$ 6.00');
     }
 
     public function test_platform_and_member_rows_each_render_one_named_action_menu(): void
