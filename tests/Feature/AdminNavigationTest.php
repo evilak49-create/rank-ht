@@ -109,22 +109,23 @@ class AdminNavigationTest extends TestCase
         $quote = PointQuote::create($keys + ['point_rule_id' => PointRule::query()->value('id'), 'baseline_version' => 1,
             'estimated_points' => 0, 'rebate_cents' => 151, 'eligibility' => 'eligible', 'expires_at' => now(),
             'snapshot' => ['baseline_observed_at' => $start['observed_at'], 'observed_at' => $end['observed_at'],
-                'deposit_cents' => 15100, 'valid_bet_cents' => 30800, 'rebate_percent' => '1.000000']]);
+                'deposit_cents' => 15100, 'valid_bet_cents' => 30800, 'rebate_percent' => '1.000000', 'net_loss_cents' => '123']]);
         $quote->forceFill(['confirmed_at' => now()->subDay()])->save();
         $unconfirmed = $quote->replicate(['confirmed_at']);
         $unconfirmed->save();
         $platformSnapshot = $keys + ['platform_name' => $platform->name];
         $claim = RescueFundClaim::create($platformSnapshot + ['amount_cents' => 320, 'credited_at' => now()->subDay()->subHour(),
-            'request_id' => (string) Str::uuid(), 'calculation' => ['deposit_cents' => 16000, 'settings' => ['percent_micros' => 2000000],
+            'request_id' => (string) Str::uuid(), 'calculation' => ['deposit_cents' => 16000, 'net_loss_cents' => 700, 'settings' => ['percent_micros' => 2000000],
                 'period_start_snapshot' => $start, 'period_end_snapshot' => $end]]);
         $packet = RescuePacket::create($platformSnapshot + ['point_quote_id' => $quote->id, 'business_day' => '2026-11-28',
-            'amount_cents' => 600, 'release_at' => now()->subDay()->addMinute(), 'calculation' => ['deposit_cents' => 16000,
+            'amount_cents' => 600, 'release_at' => now()->subDay()->addMinute(), 'calculation' => ['deposit_cents' => 16000, 'net_loss_cents' => '650',
                 'start' => $start, 'end' => $end, 'actual_percent_micros' => 1000000, 'maximum_percent_micros' => 5000000]]);
         RescuePacket::create($platformSnapshot + ['point_quote_id' => $unconfirmed->id, 'business_day' => '2026-11-29',
             'amount_cents' => 999, 'release_at' => now()->addMinute(), 'calculation' => []]);
 
         $this->get('/admin/rebate-records')->assertOk()->assertSee('结算起始时间')->assertSee('期间打码量')
             ->assertSee('总返利')->assertSee('总红包')->assertSee('R$ 471.00')->assertSee('R$ 1130.00')
+            ->assertSee('本期亏损')->assertSee('总亏损')->assertSee('亏损总额')->assertSee('R$ 14.73')
             ->assertSeeInOrder(['今天', '昨天', '最近 7 天', '最近 30 天', '返利统计']);
         $rows = RebateRecord::history()->orderByDesc('settled_at')->get();
         $this->assertSame(['RP-'.$packet->id, 'RB-'.$quote->id, 'RF-'.$claim->id], $rows->modelKeys());
@@ -136,9 +137,18 @@ class AdminNavigationTest extends TestCase
             ->set('rangeFrom', '2026-11-28T09:00')->set('rangeUntil', '2026-11-28T09:01')->call('applySettlementRange')
             ->assertCanSeeTableRecords($rows->take(2))->assertCanNotSeeTableRecords($rows->slice(2))
             ->assertSee('R$ 311.00')->assertSee('R$ 719.00')->assertDontSee('R$ 471.00')
+            ->assertSee('R$ 7.73')->assertDontSee('R$ 14.73')
             ->filterTable('source', 'rescue_packet')
             ->assertCanSeeTableRecords($rows->take(1))->assertCanNotSeeTableRecords($rows->slice(1))
             ->assertSee('R$ 160.00')->assertSee('R$ 411.00')->assertSee('4%')->assertSee('R$ 6.00');
+
+        $snapshot = $quote->snapshot;
+        unset($snapshot['net_loss_cents']);
+        $quote->update(['snapshot' => $snapshot]);
+        $this->assertSame('650', (string) RebateRecord::history()->findOrFail('RB-'.$quote->id)->period_loss);
+        $snapshot['baseline_observed_at'] = '2026-11-27T13:00:00Z';
+        $quote->update(['snapshot' => $snapshot]);
+        $this->assertNull(RebateRecord::history()->findOrFail('RB-'.$quote->id)->period_loss);
     }
 
     public function test_platform_and_member_rows_each_render_one_named_action_menu(): void

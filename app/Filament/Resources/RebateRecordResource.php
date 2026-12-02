@@ -47,6 +47,8 @@ class RebateRecordResource extends Resource
                 ->formatStateUsing(self::money(...))->placeholder('—'),
             TextColumn::make('period_wager')->label('期间打码量')
                 ->formatStateUsing(self::money(...))->placeholder('—'),
+            TextColumn::make('period_loss')->label('本期亏损')
+                ->formatStateUsing(self::money(...))->placeholder('—'),
             TextColumn::make('settlement_percent')->label('结算比例')->state(fn (RebateRecord $record) => $record->settlementPercent())->placeholder('—')
                 ->tooltip(fn (RebateRecord $record): ?string => isset($record->calculation['trigger_deposit_cents'])
                     ? '红包金额按本次返利结算充值 '.self::money($record->calculation['trigger_deposit_cents']).' 乘以该比例计算。' : null),

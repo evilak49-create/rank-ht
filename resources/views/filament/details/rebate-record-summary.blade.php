@@ -32,9 +32,9 @@
     <h2 id="rebate-summary-title">返利统计</h2>
 
     <dl class="rebate-summary-totals">
-        @foreach (['rebate' => '总返利', 'packet' => '总红包', 'deposit' => '总充值', 'wager' => '总打码'] as $field => $label)
+        @foreach (['rebate' => '总返利', 'packet' => '总红包', 'deposit' => '总充值', 'wager' => '总打码', 'loss' => '总亏损'] as $field => $label)
             <div class="rebate-summary-metric" data-metric="{{ $field }}">
-                <dt>{{ $label }}</dt>
+                <dt @if ($field === 'loss') title="按当前列表已记录的本期亏损逐条合计。" @endif>{{ $label }}</dt>
                 <dd>{{ $money($totals[$field]) }}</dd>
             </div>
         @endforeach
@@ -50,6 +50,7 @@
                         <th scope="col">平台</th>
                         <th scope="col">返利总额</th>
                         <th scope="col">红包总额</th>
+                        <th scope="col">亏损总额</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -58,6 +59,7 @@
                             <th scope="row">{{ $platform->platform_name ?? '—' }}</th>
                             <td>{{ $money($platform->rebate) }}</td>
                             <td>{{ $money($platform->packet) }}</td>
+                            <td>{{ $platform->loss === null ? '—' : $money($platform->loss) }}</td>
                         </tr>
                     @endforeach
                 </tbody>
@@ -113,7 +115,10 @@
     }
 
     @container (min-width: 40rem) {
-        .rebate-summary-totals { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+        .rebate-summary-totals { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @container (min-width: 55rem) {
+        .rebate-summary-totals { grid-template-columns: repeat(5, minmax(0, 1fr)); }
     }
 
     .rebate-summary-metric {
@@ -129,8 +134,10 @@
 
     .rebate-summary-metric[data-metric='rebate'] { --metric-accent: #059669; --metric-value: #047857; }
     .rebate-summary-metric[data-metric='packet'] { --metric-accent: #d97706; --metric-value: #92400e; }
+    .rebate-summary-metric[data-metric='loss'] { --metric-accent: #e11d48; --metric-value: #be123c; }
     .dark .rebate-summary-metric[data-metric='rebate'] { --metric-value: #6ee7b7; }
     .dark .rebate-summary-metric[data-metric='packet'] { --metric-value: #fcd34d; }
+    .dark .rebate-summary-metric[data-metric='loss'] { --metric-value: #fda4af; }
 
     .rebate-summary-metric dt { color: var(--rebate-summary-muted); font-size: .8125rem; }
     .rebate-summary-metric dd {

@@ -348,7 +348,11 @@ class WgPlatformQueryTest extends TestCase
             'https://wg.example.test/api/foreign/openApi/site/user/betRecords/queryAccountBetRecord' => function (Request $request) use ($envelope, $member) {
                 $parameters = json_decode(openssl_decrypt(base64_decode($request['reqData']), 'aes-128-ecb', self::KEY, OPENSSL_RAW_DATA), true);
                 $this->assertSame('4000000001', (string) $parameters['account']);
-                $this->assertSame($member->created_at->getTimestampMs() - 1, $parameters['endTime']);
+                if ($parameters['startTime'] === $member->created_at->getTimestampMs()) {
+                    $this->assertSame(now()->getTimestampMs() - 1, $parameters['endTime']);
+                } else {
+                    $this->assertSame($member->created_at->getTimestampMs() - 1, $parameters['endTime']);
+                }
 
                 return $envelope(['total' => 2, 'currentPage' => 1, 'ownerBetRecordDTOList' => [
                     ['account' => '4000000001', 'currency' => 'BRL', 'settleStatus' => 2, 'settleTime' => '2026-11-28 14:00:00',
@@ -383,6 +387,7 @@ class WgPlatformQueryTest extends TestCase
             ->assertJsonPath('data.current_cents', 100);
         app(\App\Points\PointSettlement::class)->dispatchDaily($binding->id, '2026-11-29');
         $this->assertSame(100, $member->refresh()->available_balance_cents);
+        $this->assertSame('1000', \App\Models\PointQuote::query()->sole()->snapshot['net_loss_cents']);
         $this->getJson("/api/v1/cashback/{$binding->id}")->assertOk()
             ->assertJsonPath('data.deposit_cents', 0)->assertJsonPath('data.current_cents', 0);
         $this->getJson('/api/v1/rescue-fund')->assertOk()

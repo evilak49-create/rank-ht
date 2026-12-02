@@ -26,6 +26,7 @@ class PointSettlement
         private readonly CashBalance $cash,
         private readonly RegistrationBaseline $registrationBaseline,
         private readonly RescuePackets $rescuePackets,
+        private readonly CashbackLoss $cashbackLoss,
     ) {}
 
     public function totals(Member $member, string $bindingId): array
@@ -91,8 +92,10 @@ class PointSettlement
         $rule = PointRule::query()->latest('id')->firstOrFail();
         $preview = $this->quoteValues($binding, $account, pauseOnRegression: false, rule: $rule, baseline: $baseline);
         $rescue = $preview['rebate_cents'] > 0 ? $this->rescuePackets->capture($binding, $platform, $account) : null;
+        $loss = $preview['rebate_cents'] > 0
+            ? $this->cashbackLoss->capture($binding, $platform, $account, $preview['snapshot'], $rescue) : [];
 
-        DB::transaction(function () use ($binding, $platform, $account, $day, $baseline, $rule, $rescue): void {
+        DB::transaction(function () use ($binding, $platform, $account, $day, $baseline, $rule, $rescue, $loss): void {
             $this->lockPlatform($platform);
             $owner = Member::query()->lockForUpdate()->findOrFail($binding->member_id);
             $current = PlatformBinding::query()->lockForUpdate()->findOrFail($binding->id);
@@ -102,10 +105,12 @@ class PointSettlement
             }
             abort_unless($current->baseline_version === $binding->baseline_version, 409, 'Cashback baseline changed during dispatch.');
 
+            $values = $this->quoteValues($current, $account, rule: $rule, baseline: $baseline);
+            $values['snapshot'] += $loss;
             $quote = PointQuote::create([
                 'member_id' => $owner->id, 'platform_id' => $platform->id, 'platform_binding_id' => $current->id,
                 'baseline_version' => $current->baseline_version, 'dispatch_day' => $day,
-                ...$this->quoteValues($current, $account, rule: $rule, baseline: $baseline),
+                ...$values,
                 'expires_at' => now(),
             ]);
 
@@ -157,7 +162,10 @@ class PointSettlement
         $account = $this->lookupBoundAccount($binding, $platform);
         $baseline = $this->initialBaseline($binding, $platform, $account);
 
-        $result = DB::transaction(function () use ($member, $quote, $platform, $account, $baseline): PointQuote {
+        $preview = $this->quoteValues($binding, $account, pauseOnRegression: false, baseline: $baseline);
+        $loss = $preview['rebate_cents'] > 0
+            ? $this->cashbackLoss->capture($binding, $platform, $account, $preview['snapshot']) : [];
+        $result = DB::transaction(function () use ($member, $quote, $platform, $account, $baseline, $loss): PointQuote {
             $this->lockPlatform($platform);
             $owner = $this->lockMember($member);
             $binding = PlatformBinding::query()->lockForUpdate()->findOrFail($quote->platform_binding_id);
@@ -169,7 +177,9 @@ class PointSettlement
             abort_unless($current->status() === 'pending', 409, '报价已过期，请重新查询。');
             abort_unless($binding->baseline_version === $current->baseline_version, 409, '结算基线已更新，请重新查询。');
 
-            $current->fill($this->quoteValues($binding, $account, baseline: $baseline));
+            $values = $this->quoteValues($binding, $account, baseline: $baseline);
+            $values['snapshot'] += $loss;
+            $current->fill($values);
             if ($current->eligibility !== 'eligible') {
                 $current->save();
 

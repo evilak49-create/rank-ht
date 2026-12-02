@@ -23,26 +23,36 @@ class RebateRecord extends Model
 
     public static function history(): Builder
     {
+        $grammar = DB::connection()->getQueryGrammar();
+        $json = fn (string $column, string $path): string => "NULLIF({$grammar->wrap($column.'->'.$path)}, 'null')";
+        $cents = fn (string $path): string => 'CAST('.$json('calculation', $path).' AS DECIMAL(30, 0))';
+        $sameStart = $json('quotes.snapshot', 'baseline_observed_at').' = '.$json('linked_packet.calculation', 'start->observed_at');
+        $sameEnd = $json('quotes.snapshot', 'observed_at').' = '.$json('linked_packet.calculation', 'end->observed_at');
+        $linkedLoss = $json('linked_packet.calculation', 'net_loss_cents');
         $rebates = DB::table('point_quotes as quotes')->leftJoin('platforms', 'platforms.id', '=', 'quotes.platform_id')
+            ->leftJoin('rescue_packets as linked_packet', 'linked_packet.point_quote_id', '=', 'quotes.id')
             ->whereNotNull('quotes.confirmed_at')->where('quotes.rebate_cents', '>', 0)
             ->selectRaw("CONCAT('RB-', quotes.id) as id, 'rebate' as source")
             ->addSelect(['quotes.member_id', 'quotes.platform_id', 'platforms.name as platform_name', 'quotes.rebate_cents as amount_cents',
-                'quotes.snapshot as calculation', 'quotes.confirmed_at as settled_at']);
+                'quotes.snapshot as calculation', 'quotes.confirmed_at as settled_at'])
+            ->selectRaw("CASE WHEN $sameStart AND $sameEnd THEN CAST($linkedLoss AS DECIMAL(30, 0)) END as linked_loss");
         $claims = DB::table('rescue_fund_claims')->whereNotNull('credited_at')
             ->selectRaw("CONCAT('RF-', id) as id, 'rescue_fund' as source")
-            ->addSelect(['member_id', 'platform_id', 'platform_name', 'amount_cents', 'calculation', 'credited_at as settled_at']);
+            ->addSelect(['member_id', 'platform_id', 'platform_name', 'amount_cents', 'calculation', 'credited_at as settled_at'])
+            ->selectRaw('NULL as linked_loss');
         $packets = DB::table('rescue_packets')->where('release_at', '<=', now())
             ->selectRaw("CONCAT('RP-', id) as id, 'rescue_packet' as source")
-            ->addSelect(['member_id', 'platform_id', 'platform_name', 'amount_cents', 'calculation', 'release_at as settled_at']);
+            ->addSelect(['member_id', 'platform_id', 'platform_name', 'amount_cents', 'calculation', 'release_at as settled_at'])
+            ->selectRaw('NULL as linked_loss');
 
-        $grammar = DB::connection()->getQueryGrammar();
-        $cents = fn (string $path): string => "CAST(NULLIF({$grammar->wrap('calculation->'.$path)}, 'null') AS DECIMAL(30, 0))";
         $claimWager = $cents('period_end_snapshot->valid_bet_cents').' - '.$cents('period_start_snapshot->valid_bet_cents');
         $packetWager = $cents('end->valid_bet_cents').' - '.$cents('start->valid_bet_cents');
+        $loss = 'COALESCE('.$cents('net_loss_cents').', linked_loss)';
 
         return self::query()->fromSub($rebates->unionAll($claims)->unionAll($packets), 'rebate_records')
             ->select('rebate_records.*')->selectRaw($cents('deposit_cents').' as period_deposit')
             ->selectRaw('COALESCE('.$cents('valid_bet_cents').", CASE source WHEN 'rescue_fund' THEN $claimWager WHEN 'rescue_packet' THEN $packetWager END) as period_wager")
+            ->selectRaw("CASE WHEN $loss < 0 THEN 0 ELSE $loss END as period_loss")
             ->with('member');
     }
 
@@ -66,10 +76,10 @@ class RebateRecord extends Model
             ->groupBy('platform_id')->selectRaw("MAX(platform_name) as platform_name,
                 SUM(CASE WHEN source = 'rebate' THEN amount_cents ELSE 0 END) as rebate,
                 SUM(CASE WHEN source = 'rescue_packet' THEN amount_cents ELSE 0 END) as packet,
-                SUM(period_deposit) as deposit, SUM(period_wager) as wager")
+                SUM(period_deposit) as deposit, SUM(period_wager) as wager, SUM(period_loss) as loss")
             ->orderBy('platform_name')->get();
         $totals = [];
-        foreach (['rebate', 'packet', 'deposit', 'wager'] as $field) {
+        foreach (['rebate', 'packet', 'deposit', 'wager', 'loss'] as $field) {
             $totals[$field] = $platforms->reduce(
                 fn (BigInteger $sum, object $row): BigInteger => $sum->plus($row->{$field} ?? 0), BigInteger::zero());
         }

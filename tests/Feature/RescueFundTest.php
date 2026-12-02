@@ -56,6 +56,7 @@ class RescueFundTest extends TestCase
         $settlement->dispatchDaily($binding->id, CashbackSchedule::noon()->toDateString());
         $this->assertSame(500, $member->refresh()->available_balance_cents);
         $this->assertDatabaseCount('rescue_packets', 0);
+        $this->assertSame('20000', PointQuote::query()->whereNotNull('confirmed_at')->firstOrFail()->snapshot['net_loss_cents']);
 
         $this->travel(1)->days();
         $this->deposit += 50_000;
@@ -69,6 +70,7 @@ class RescueFundTest extends TestCase
         $this->assertSame(100_000, $packet->calculation['deposit_cents']);
         $this->assertSame(50_000, $packet->calculation['trigger_deposit_cents']);
         $this->assertSame('50000', $packet->calculation['net_loss_cents']);
+        $this->assertSame('30000', $packet->quote->snapshot['net_loss_cents']);
         $this->assertSame($this->deposit, $binding->refresh()->rescue_baseline['deposit_cents']);
         $this->assertNull($packet->release_at);
 
