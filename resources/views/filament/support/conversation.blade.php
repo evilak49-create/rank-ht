@@ -44,7 +44,7 @@
                                 'ai' => 'AI 客服',
                                 'staff' => $message->operator?->username ?: ($message->operator?->name ?? '人工客服'),
                                 default => $message->operator?->username ?: ($message->operator?->name ?? '系统'),
-                            } }} · <time datetime="{{ $message->created_at->toISOString() }}">{{ $message->created_at->format('Y-m-d H:i:s') }}</time>
+                            } }} · <time datetime="{{ $message->created_at->toISOString() }}">{{ $message->created_at->copy()->setTimezone(\Filament\Support\Facades\FilamentTimezone::get())->format('Y-m-d H:i:s') }}</time>
                         </div>
                         <p class="whitespace-pre-wrap break-words">{{ $message->body }}</p>
                         @foreach ($message->reply['channels'] ?? [] as $channel)

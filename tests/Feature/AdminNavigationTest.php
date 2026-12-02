@@ -86,6 +86,23 @@ class AdminNavigationTest extends TestCase
             ->filterTable('source', 'rescue_fund')->assertSee('R$ 15.00')->assertDontSee('R$ 25.00');
     }
 
+    public function test_admin_displays_and_filters_timestamps_using_brasilia_days_by_default(): void
+    {
+        $this->signInWith(['points.view', 'funds.view', 'pix.view']);
+        $member = Member::create(['phone' => '11912345678', 'password' => 'member-password']);
+        DB::table('cash_balance_entries')->insert([
+            ['member_id' => $member->id, 'source' => 'rebate', 'source_id' => 41, 'amount_cents' => 1500,
+                'balance_after_cents' => 1500, 'created_at' => '2026-12-02 02:30:00'],
+            ['member_id' => $member->id, 'source' => 'rebate', 'source_id' => 42, 'amount_cents' => 2500,
+                'balance_after_cents' => 4000, 'created_at' => '2026-12-02 03:30:00'],
+        ]);
+
+        $this->get('/admin/cash-balance-entries')->assertOk()->assertSee('2026-12-01 23:30:00')->assertSee('2026-12-02 00:30:00');
+        Livewire::test(ListCashBalanceEntries::class)->filterTable('created_at', ['from' => '2026-12-01', 'until' => '2026-12-01'])
+            ->assertSee('R$ 15.00')->assertDontSee('R$ 25.00');
+        $this->assertSame('UTC', config('app.timezone'));
+    }
+
     public function test_configuration_permission_alone_does_not_expose_financial_records(): void
     {
         $this->signInWith(['points.manage-rules']);

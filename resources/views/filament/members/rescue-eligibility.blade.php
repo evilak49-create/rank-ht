@@ -61,7 +61,7 @@
             <dt>基线时间</dt>
             <dd>
                 @if ($baseline)
-                    <time datetime="{{ $baseline }}">{{ \Carbon\CarbonImmutable::parse($baseline)->setTimezone(config('app.timezone'))->format('Y-m-d H:i T') }}</time>
+                    <time datetime="{{ $baseline }}">{{ \Carbon\CarbonImmutable::parse($baseline)->setTimezone(\Filament\Support\Facades\FilamentTimezone::get())->format('Y-m-d H:i:s') }}</time>
                 @else
                     未建立
                 @endif

@@ -2,10 +2,10 @@
 
 namespace App\Filament\Resources\RebateRecordResource\Pages;
 
-use App\Activities\BusinessClock;
 use App\Filament\Resources\RebateRecordResource;
 use Carbon\CarbonImmutable;
 use Filament\Resources\Pages\ListRecords as BaseListRecords;
+use Filament\Support\Facades\FilamentTimezone;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 
@@ -33,7 +33,7 @@ class ListRecords extends BaseListRecords
     #[Computed]
     public function settlementTimezone(): string
     {
-        return app(BusinessClock::class)->current(now());
+        return FilamentTimezone::get();
     }
 
     public function useSettlementPreset(string $preset): void

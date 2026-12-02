@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources;
 
+use App\Filament\AdminDateRange;
 use App\Filament\Resources\PlatformBindingAttemptResource\Pages\ListPlatformBindingAttempts;
 use App\Models\PlatformBindingAttempt;
 use Filament\Forms\Components\DatePicker;
@@ -57,9 +58,7 @@ class PlatformBindingAttemptResource extends Resource
                     ->when($data['value'] ?? null, fn (Builder $query, string $status): Builder => $query->withDisplayStatus($status))),
             Filter::make('started')->label('发起时间')->schema([
                 DatePicker::make('from')->label('开始日期'), DatePicker::make('until')->label('结束日期'),
-            ])->query(fn (Builder $query, array $data): Builder => $query
-                ->when($data['from'] ?? null, fn (Builder $query, string $date): Builder => $query->whereDate('created_at', '>=', $date))
-                ->when($data['until'] ?? null, fn (Builder $query, string $date): Builder => $query->whereDate('created_at', '<=', $date))),
+            ])->query(fn (Builder $query, array $data): Builder => AdminDateRange::apply($query, $data, 'created_at')),
         ]);
     }
 

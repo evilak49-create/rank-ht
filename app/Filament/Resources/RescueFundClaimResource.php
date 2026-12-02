@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources;
 
+use App\Filament\AdminDateRange;
 use App\Filament\Pages\RescueFundConfiguration;
 use App\Filament\Resources\RescueFundClaimResource\Pages\ListRecords;
 use App\Models\RescueFundClaim;
@@ -57,9 +58,7 @@ class RescueFundClaimResource extends Resource
             Filter::make('date')->label('日期')->schema([
                 DatePicker::make('from')->label('开始日期'),
                 DatePicker::make('until')->label('结束日期'),
-            ])->query(fn (Builder $query, array $data): Builder => $query
-                ->when($data['from'] ?? null, fn (Builder $q, string $day): Builder => $q->whereDate('credited_at', '>=', $day))
-                ->when($data['until'] ?? null, fn (Builder $q, string $day): Builder => $q->whereDate('credited_at', '<=', $day))),
+            ])->query(fn (Builder $query, array $data): Builder => AdminDateRange::apply($query, $data, 'credited_at')),
         ])->recordActions([
             Action::make('ledger')->label('资金流水')->visible(fn (RescueFundClaim $record): bool => CashBalanceEntryResource::canViewAny())
                 ->url(fn (RescueFundClaim $record): string => CashBalanceEntryResource::sourceUrl('rescue_fund', $record->id)),

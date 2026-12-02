@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources;
 
+use App\Filament\AdminDateRange;
 use App\Auth\PaymentPassword;
 use App\Filament\Resources\MemberResource\Pages\ListMembers;
 use App\Filament\Resources\MemberResource\Pages\MemberRecharges;
@@ -98,9 +99,7 @@ class MemberResource extends Resource
                 Filter::make('registered')->label('注册时间')->schema([
                     DatePicker::make('from')->label('起始日期'),
                     DatePicker::make('until')->label('结束日期'),
-                ])->query(fn (Builder $query, array $data): Builder => $query
-                    ->when($data['from'] ?? null, fn (Builder $query, string $date): Builder => $query->whereDate('created_at', '>=', $date))
-                    ->when($data['until'] ?? null, fn (Builder $query, string $date): Builder => $query->whereDate('created_at', '<=', $date))),
+                ])->query(fn (Builder $query, array $data): Builder => AdminDateRange::apply($query, $data, 'created_at')),
             ])
             ->recordActions([
                 ViewAction::make()->label('会员详情'),

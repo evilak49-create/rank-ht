@@ -12,6 +12,7 @@ use Filament\Actions\Action;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
 use Filament\Support\Enums\Width;
+use Filament\Support\Facades\FilamentTimezone;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Table;
@@ -124,7 +125,7 @@ class RescuePacketResource extends Resource
         }
 
         try {
-            return CarbonImmutable::parse($value)->setTimezone(config('app.timezone'))->format('Y-m-d H:i:s T');
+            return CarbonImmutable::parse($value)->setTimezone(FilamentTimezone::get())->format('Y-m-d H:i:s');
         } catch (InvalidFormatException) {
             return $value;
         }

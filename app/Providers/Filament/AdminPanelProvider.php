@@ -2,6 +2,7 @@
 
 namespace App\Providers\Filament;
 
+use App\Activities\BusinessClock;
 use App\Auth\AdminAppAuthentication;
 use App\Filament\Pages\AdminLogin;
 use App\Filament\Pages\AiSettings;
@@ -53,6 +54,9 @@ use Filament\Http\Middleware\DispatchServingFilamentEvent;
 use Filament\Navigation\NavigationGroup;
 use Filament\Panel;
 use Filament\PanelProvider;
+use Filament\Schemas\Schema;
+use Filament\Support\Facades\FilamentTimezone;
+use Filament\Tables\Table;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
@@ -68,6 +72,11 @@ class AdminPanelProvider extends PanelProvider
             ->default()
             ->id('admin')
             ->path('admin')
+            ->bootUsing(function (): void {
+                FilamentTimezone::set(fn (): string => once(fn (): string => app(BusinessClock::class)->current(now())));
+                Table::configureUsing(fn (Table $table) => $table->defaultDateTimeDisplayFormat('Y-m-d H:i:s'));
+                Schema::configureUsing(fn (Schema $schema) => $schema->defaultDateTimeDisplayFormat('Y-m-d H:i:s'));
+            })
             ->login(AdminLogin::class)
             ->authGuard('web')
             ->multiFactorAuthentication(AdminAppAuthentication::make()->brandName('返利网运营后台')->codeWindow(1), isRequired: true)

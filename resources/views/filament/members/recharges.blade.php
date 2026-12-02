@@ -31,10 +31,10 @@
                     </thead>
                     <tbody>
                         @foreach ($recharges['data'] as $entry)
-                            @php($rechargedAt = \Carbon\CarbonImmutable::parse($entry['recharged_at'])->setTimezone(config('app.timezone')))
+                            @php($rechargedAt = \Carbon\CarbonImmutable::parse($entry['recharged_at'])->setTimezone(\Filament\Support\Facades\FilamentTimezone::get()))
                             <tr>
                                 <td class="member-recharges-reference">{{ $entry['reference'] }}</td>
-                                <td><time datetime="{{ $entry['recharged_at'] }}">{{ $rechargedAt->format('Y-m-d H:i T') }}</time></td>
+                                <td><time datetime="{{ $entry['recharged_at'] }}">{{ $rechargedAt->format('Y-m-d H:i:s') }}</time></td>
                                 <td class="member-recharges-amount">R$ {{ \App\Points\PointRules::display($entry['amount_cents'], 2) }}</td>
                             </tr>
                         @endforeach

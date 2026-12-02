@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources;
 
+use App\Filament\AdminDateRange;
 use App\Filament\Resources\CashBalanceEntryResource\Pages\ListCashBalanceEntries;
 use App\Models\CashBalanceEntry;
 use App\Models\PixWithdrawal;
@@ -81,9 +82,7 @@ class CashBalanceEntryResource extends Resource
             Filter::make('created_at')->label('入账时间')->schema([
                 DatePicker::make('from')->label('从'),
                 DatePicker::make('until')->label('至'),
-            ])->query(fn (Builder $query, array $data): Builder => $query
-                ->when(filled($data['from'] ?? null), fn (Builder $query): Builder => $query->whereDate('created_at', '>=', $data['from']))
-                ->when(filled($data['until'] ?? null), fn (Builder $query): Builder => $query->whereDate('created_at', '<=', $data['until']))),
+            ])->query(fn (Builder $query, array $data): Builder => AdminDateRange::apply($query, $data, 'created_at')),
         ]);
     }
 

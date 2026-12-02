@@ -35,9 +35,9 @@ class BusinessTimezoneResource extends Resource
     {
         return $table->defaultSort('id', 'desc')->columns([
             TextColumn::make('timezone')->label('时区'),
-            TextColumn::make('effective_at')->label('计划生效时间（UTC）')->dateTime()->placeholder('初始化'),
+            TextColumn::make('effective_at')->label('计划生效时间')->dateTime()->placeholder('初始化'),
             TextColumn::make('operator.username')->label('操作人'),
-            TextColumn::make('created_at')->label('保存时间（UTC）')->dateTime(),
+            TextColumn::make('created_at')->label('保存时间')->dateTime(),
         ]);
     }
 
