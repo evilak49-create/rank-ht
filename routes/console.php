@@ -5,6 +5,7 @@ use App\Jobs\SyncPromotionRecharges;
 use App\Models\PlatformBinding;
 use App\Points\CashbackSchedule;
 use App\Points\RescuePackets;
+use App\Promotion\PromotionTracking;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -13,6 +14,12 @@ use Illuminate\Support\Facades\Schedule;
 Schedule::command('funds:dispatch')->everyMinute()->withoutOverlapping();
 Schedule::command('pix:dispatch')->everyMinute()->withoutOverlapping();
 Schedule::command('platform-reviews:dispatch')->everyMinute()->withoutOverlapping();
+
+Artisan::command('promotion-events:send', function (): void {
+    app(PromotionTracking::class)->sendPendingKwai();
+})->purpose('Deliver pending Kwai ad events');
+
+Schedule::command('promotion-events:send')->everyMinute()->withoutOverlapping()->runInBackground();
 
 Artisan::command('cashback:dispatch', function (): void {
     $noon = CashbackSchedule::noon();

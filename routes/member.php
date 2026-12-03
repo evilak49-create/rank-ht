@@ -12,6 +12,7 @@ use App\Http\Controllers\PlatformRegistrationController;
 use App\Http\Controllers\PlatformReviewController;
 use App\Http\Controllers\PointSettlementController;
 use App\Http\Controllers\ProtectionController;
+use App\Http\Controllers\PromotionTrackingController;
 use App\Http\Controllers\PublicContentController;
 use App\Http\Controllers\RedemptionHistoryController;
 use App\Http\Controllers\RedPacketController;
@@ -30,6 +31,7 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('api/v1')->middleware(PreventClientApiCaching::class)->group(function (): void {
     Route::get('health', fn () => response()->json(['status' => 'ok']));
     Route::post('visitor-activity', VisitorActivityController::class)->middleware('throttle:60,1,visitor-activity');
+    Route::post('promotion-events/view', [PromotionTrackingController::class, 'view'])->middleware('throttle:15,1,promotion-event-view');
     Route::get('support', [SupportController::class, 'index']);
     Route::get('support/conversation', [SupportController::class, 'conversation'])->middleware('throttle:support-conversation');
     Route::post('support/chat', [SupportController::class, 'chat'])->middleware('throttle:8,1,support-chat');
@@ -54,6 +56,8 @@ Route::prefix('api/v1')->middleware(PreventClientApiCaching::class)->group(funct
     Route::get('platforms/{platform}/reviews', [PlatformReviewController::class, 'index'])->whereNumber('platform');
     Route::get('platforms/{platform}/protection-terms', [ProtectionController::class, 'publicTerms'])->whereNumber('platform');
     Route::middleware(['auth:sanctum', VerifyMemberSession::class])->group(function (): void {
+        Route::get('promotion-events', [PromotionTrackingController::class, 'pending'])->middleware('throttle:20,1,promotion-event-list');
+        Route::post('promotion-events/ack', [PromotionTrackingController::class, 'acknowledge'])->middleware('throttle:20,1,promotion-event-ack');
         Route::get('payment-password', [PaymentPasswordController::class, 'show']);
         Route::put('payment-password', [PaymentPasswordController::class, 'save'])->middleware('throttle:5,5,payment-password-change');
         Route::post('platforms/{platform}/registration', [PlatformRegistrationController::class, 'launch'])

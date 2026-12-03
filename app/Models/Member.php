@@ -11,8 +11,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Support\Facades\DB;
 
-#[Fillable(['phone', 'password', 'phone_verified_at', 'promotion_channel_id', 'registration_ip', 'registration_country', 'registration_device_hash'])]
-#[Hidden(['password', 'payment_password', 'remember_token', 'session_version', 'pix_cpf', 'pix_recipient_name', 'invite_code', 'registration_ip', 'registration_country', 'registration_device_hash'])]
+#[Fillable(['phone', 'password', 'phone_verified_at', 'promotion_channel_id', 'promotion_click_id', 'registration_ip', 'registration_country', 'registration_device_hash'])]
+#[Hidden(['password', 'payment_password', 'remember_token', 'session_version', 'pix_cpf', 'pix_recipient_name', 'invite_code', 'promotion_click_id', 'registration_ip', 'registration_country', 'registration_device_hash'])]
 class Member extends Authenticatable
 {
     protected function casts(): array

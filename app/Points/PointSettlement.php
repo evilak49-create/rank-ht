@@ -12,6 +12,7 @@ use App\Platforms\PlatformAdministration;
 use App\Platforms\PlatformNetwork;
 use App\Platforms\PlatformQueryFailure;
 use App\Platforms\WgPlatformQuery;
+use App\Promotion\PromotionTracking;
 use Brick\Math\BigInteger;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -210,6 +211,7 @@ class PointSettlement
         ])->save();
 
         $quote->forceFill(['confirmed_at' => now()])->save();
+        app(PromotionTracking::class)->rebated($owner, $quote);
     }
 
     private function lockPlatform(Platform $platform): void

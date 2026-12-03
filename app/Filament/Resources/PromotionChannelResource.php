@@ -30,7 +30,7 @@ class PromotionChannelResource extends Resource
 
     protected static ?string $navigationLabel = '渠道管理';
 
-    protected static string|\UnitEnum|null $navigationGroup = '会员管理';
+    protected static string|\UnitEnum|null $navigationGroup = '推广管理';
 
     protected static ?int $navigationSort = 20;
 
@@ -96,6 +96,18 @@ class PromotionChannelResource extends Resource
                         filled($data['id'] ?? null), fn (Builder $query): Builder => $query->whereKey((int) $data['id']),
                     )),
             ])->recordActions([
+                Action::make('tracking')->label('回传配置')->authorize(fn (): bool => self::canCreate())
+                    ->modalHeading('广告事件回传')->fillForm(fn (PromotionChannel $record) => $record->only(['meta_pixel_id', 'kwai_pixel_id']))
+                    ->schema(fn (PromotionChannel $record): array => [
+                        TextInput::make('meta_pixel_id')->label('Facebook Pixel ID')->maxLength(32)->regex('/\A[0-9]+\z/'),
+                        TextInput::make('kwai_pixel_id')->label('Kwai Pixel ID')->maxLength(64)->regex('/\A[A-Za-z0-9_-]+\z/'),
+                        TextInput::make('kwai_access_token')->label('Kwai Access Token')->password()->maxLength(2048)
+                            ->required(fn (\Filament\Schemas\Components\Utilities\Get $get): bool => filled($get('kwai_pixel_id')) && blank($record->kwai_access_token))
+                            ->dehydrated(fn (?string $state): bool => filled($state))
+                            ->helperText('留空保留已保存的 Token。清空 Pixel ID 可停用该渠道的回传。'),
+                    ])->action(function (PromotionChannel $record, array $data): void {
+                        $record->forceFill($data)->save();
+                    })->successNotificationTitle('回传配置已保存'),
                 Action::make('expense')->label('录入或修改费用')->authorize(fn (): bool => self::canCreate())
                     ->modalHeading('每日推广费用')
                     ->fillForm(fn (PromotionChannel $record): array => [

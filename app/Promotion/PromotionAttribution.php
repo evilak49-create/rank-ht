@@ -15,7 +15,7 @@ class PromotionAttribution
 
     private const DAYS = 30;
 
-    public function __construct(private readonly BusinessClock $clock) {}
+    public function __construct(private readonly BusinessClock $clock, private readonly PromotionTracking $tracking) {}
 
     public function visit(Request $request, PromotionChannel $channel): RedirectResponse
     {
@@ -30,9 +30,11 @@ class PromotionAttribution
             'visitor_id' => $visitor,
         ]);
 
-        return redirect('/')->header('Cache-Control', 'private, no-store')->withCookie(cookie(
+        [$click, $facebookClick] = $this->tracking->click($request, $channel, $visitor);
+
+        return redirect($facebookClick === null ? '/' : '/?fbclid='.rawurlencode($facebookClick))->header('Cache-Control', 'private, no-store')->withCookie(cookie(
             self::COOKIE,
-            implode(':', [$visitor, $channel->id, $instant->timestamp]),
+            implode(':', [$visitor, $channel->id, $instant->timestamp, $click ?? '']),
             self::DAYS * 1440,
             secure: $request->isSecure() || str_starts_with(config('app.url'), 'https://'),
             sameSite: 'lax',
@@ -49,8 +51,18 @@ class PromotionAttribution
         return PromotionChannel::query()->whereKey((int) $channel)->value('id');
     }
 
+    public function clickId(Request $request): ?string
+    {
+        [, $channel, $clicked, $click] = $this->read($request);
+        if (! ctype_digit($channel) || ! ctype_digit($clicked) || (int) $clicked <= now()->subDays(self::DAYS)->timestamp || ! Str::isUuid($click)) {
+            return null;
+        }
+
+        return DB::table('promotion_clicks')->where('promotion_channel_id', (int) $channel)->where('id', $click)->value('id');
+    }
+
     private function read(Request $request): array
     {
-        return array_pad(explode(':', (string) $request->cookie(self::COOKIE), 3), 3, '');
+        return array_pad(explode(':', (string) $request->cookie(self::COOKIE), 4), 4, '');
     }
 }

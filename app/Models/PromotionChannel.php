@@ -3,11 +3,18 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Model;
 
 #[Fillable(['name', 'notes', 'promotion_host'])]
+#[Hidden(['kwai_access_token'])]
 class PromotionChannel extends Model
 {
+    protected function casts(): array
+    {
+        return ['kwai_access_token' => 'encrypted'];
+    }
+
     protected static function booted(): void
     {
         static::creating(function (self $channel): void {

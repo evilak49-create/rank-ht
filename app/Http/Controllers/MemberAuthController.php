@@ -12,6 +12,7 @@ use App\Auth\TurnstileVerification;
 use App\Jobs\ResolveRegistrationCountry;
 use App\Models\Member;
 use App\Promotion\PromotionAttribution;
+use App\Promotion\PromotionTracking;
 use App\RedPackets\InvitationRewards;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
@@ -100,11 +101,13 @@ class MemberAuthController extends Controller
                     'password' => $data['password'],
                     'phone_verified_at' => $mode === 'sms' ? now() : null,
                     'promotion_channel_id' => $attribution->channelId($request),
+                    'promotion_click_id' => $attribution->clickId($request),
                     ...$origin->attributes(),
                 ]);
                 if (filled($data['invite_code'] ?? null)) {
                     $invitations->register($member, $data['invite_code']);
                 }
+                app(PromotionTracking::class)->registered($member);
 
                 return $member;
             }, 3);
@@ -256,6 +259,7 @@ class MemberAuthController extends Controller
             'phone_verified_at' => $member->phone_verified_at?->toISOString(),
             'points_balance' => $member->points_balance ?? 0,
             'available_balance_cents' => $member->available_balance_cents ?? 0,
+            'has_ad_tracking' => $member->promotion_click_id !== null,
             'last_login_at' => $member->last_login_at?->toISOString(),
         ];
     }

@@ -38,7 +38,8 @@ class AdminNavigationTest extends TestCase
         $this->get('/admin')->assertOk();
 
         $groups = $this->groupedItems();
-        $this->assertSame(['会员管理', '平台管理', '域名管理', '资金管理', '活动管理', '内容管理', '客服管理', '系统管理'], array_keys($groups));
+        $this->assertSame(['会员管理', '推广管理', '平台管理', '域名管理', '资金管理', '活动管理', '内容管理', '客服管理', '系统管理'], array_keys($groups));
+        $this->assertContains('渠道管理', $groups['推广管理']);
         $this->assertSame(['域名列表'], $groups['域名管理']);
         $this->assertContains('返利管理', $groups['平台管理']);
         $this->assertContains('救援红包', $groups['平台管理']);

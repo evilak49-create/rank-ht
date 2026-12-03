@@ -3,9 +3,13 @@
 namespace Tests\Feature;
 
 use App\Models\Member;
+use App\Models\PointQuote;
 use App\Models\PromotionChannel;
+use App\Promotion\PromotionTracking;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class PromotionChannelTest extends TestCase
@@ -33,6 +37,16 @@ class PromotionChannelTest extends TestCase
                 'date' => '2026-11-27', 'amount' => '25.00',
             ])->assertHasNoErrors();
         $this->assertDatabaseHas('promotion_expenses', ['promotion_channel_id' => $channel->id, 'amount_cents' => 2500]);
+
+        $tracking = \Filament\Actions\Testing\TestAction::make('tracking')->table($channel);
+        \Livewire\Livewire::test(\App\Filament\Resources\PromotionChannelResource\Pages\ListPromotionChannels::class)
+            ->callAction($tracking, data: ['meta_pixel_id' => '1234567890', 'kwai_pixel_id' => 'KWAI-1', 'kwai_access_token' => 'token-fixture'])
+            ->assertHasNoActionErrors();
+        \Livewire\Livewire::test(\App\Filament\Resources\PromotionChannelResource\Pages\ListPromotionChannels::class)
+            ->callAction($tracking, data: ['meta_pixel_id' => '1234567891', 'kwai_pixel_id' => 'KWAI-1', 'kwai_access_token' => ''])
+            ->assertHasNoActionErrors();
+        $this->assertSame('1234567891', $channel->refresh()->meta_pixel_id);
+        $this->assertSame('token-fixture', $channel->kwai_access_token);
     }
 
     public function test_report_counts_first_post_binding_deposit_once_on_its_business_date(): void
@@ -101,5 +115,58 @@ class PromotionChannelTest extends TestCase
             'phone' => '11912345678', 'password' => 'example-pass-123', 'code' => $code,
         ])->assertCreated();
         $this->assertEquals($last->id, Member::query()->sole()->promotion_channel_id);
+    }
+
+    public function test_tracked_channel_records_the_three_conversions_and_keeps_credentials_on_the_server(): void
+    {
+        $channel = PromotionChannel::create(['name' => 'Paid channel']);
+        $channel->forceFill(['meta_pixel_id' => '1234567890', 'kwai_pixel_id' => 'KWAI-1', 'kwai_access_token' => 'test-access-token'])->save();
+        $this->assertNotSame('test-access-token', $channel->getRawOriginal('kwai_access_token'));
+        $this->assertArrayNotHasKey('kwai_access_token', $channel->toArray());
+        $visit = $this->get("/go/{$channel->code}?click_id=paid-click&fbclid=meta-click")->assertRedirect('/?fbclid=meta-click');
+        $this->withCredentials()->withCookie('promotion_visit', $visit->getCookie('promotion_visit')->getValue());
+        $viewId = $this->postJson('/api/v1/promotion-events/view')->assertOk()
+            ->assertJsonPath('data.event_name', 'PageView')->assertJsonPath('data.pixel_id', '1234567890')->json('data.event_id');
+        $this->postJson('/api/v1/promotion-events/view')->assertJsonPath('data.event_id', $viewId);
+
+        Log::spy();
+        $code = null;
+        $this->postJson('/api/v1/auth/sms-code', ['phone' => '11912345678', 'purpose' => 'register'])->assertAccepted();
+        Log::shouldHaveReceived('debug')->withArgs(function (string $message, array $context) use (&$code): bool {
+            $code = $context['code'] ?? null;
+
+            return $message === 'Local SMS simulation' && is_string($code);
+        });
+        $this->postJson('/api/v1/auth/register', ['phone' => '11912345678', 'password' => 'example-pass-123', 'code' => $code])
+            ->assertCreated()->assertJsonPath('has_ad_tracking', true)->assertJsonMissingPath('promotion_click_id');
+
+        $member = Member::query()->sole();
+        $quote = (new PointQuote)->forceFill(['id' => 17, 'confirmed_at' => now(), 'rebate_cents' => 100,
+            'snapshot' => ['deposit_cents' => 10055]]);
+        app(PromotionTracking::class)->rebated($member, $quote);
+        app(PromotionTracking::class)->rebated($member, $quote);
+        $this->assertDatabaseCount('promotion_conversion_events', 3);
+
+        Http::fake(['https://www.adsnebula.com/*' => Http::response(['code' => 0])]);
+        $this->artisan('promotion-events:send')->assertSuccessful();
+        $this->artisan('promotion-events:send')->assertSuccessful();
+        Http::assertSentCount(3);
+        $sent = Http::recorded()->map(function (array $exchange): string {
+            parse_str(parse_url($exchange[0]->url(), PHP_URL_QUERY), $parameters);
+            $this->assertSame('paid-click', $parameters['clickid']);
+            $this->assertSame('test-access-token', $parameters['access_token']);
+
+            return $parameters['event_name'];
+        })->sort()->values()->all();
+        $this->assertSame(['EVENT_COMPLETE_REGISTRATION', 'EVENT_CONTENT_VIEW', 'EVENT_PURCHASE'], $sent);
+        $this->assertSame(3, DB::table('promotion_conversion_events')->whereNotNull('kwai_sent_at')->count());
+
+        $this->getJson('/api/v1/promotion-events')->assertUnauthorized();
+        $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
+        $events = collect($this->getJson('/api/v1/promotion-events')->assertOk()->assertJsonCount(2, 'data')->json('data'))->keyBy('event_name');
+        $this->assertSame(['currency' => 'BRL', 'value' => 100.55], $events['Purchase']['parameters']);
+        $this->assertTrue($events->has('CompleteRegistration'));
+        $this->postJson('/api/v1/promotion-events/ack', ['ids' => $events->pluck('event_id')->all()])->assertNoContent();
+        $this->getJson('/api/v1/promotion-events')->assertJsonCount(0, 'data');
     }
 }
