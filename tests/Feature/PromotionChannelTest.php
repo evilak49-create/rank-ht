@@ -10,11 +10,26 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 class PromotionChannelTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_promotion_migration_can_resume_when_the_tables_exist_but_the_indexes_are_missing(): void
+    {
+        Schema::table('promotion_conversion_events', function (\Illuminate\Database\Schema\Blueprint $table): void {
+            $table->dropIndex('promotion_kwai_pending');
+            $table->dropIndex('promotion_meta_pending');
+        });
+        $migration = require database_path('migrations/2026_12_03_020000_create_promotion_tracking.php');
+        $migration->up();
+        $migration->up();
+
+        $this->assertTrue(Schema::hasIndex('promotion_conversion_events', 'promotion_kwai_pending'));
+        $this->assertTrue(Schema::hasIndex('promotion_conversion_events', 'promotion_meta_pending'));
+    }
 
     public function test_channel_list_can_create_a_channel_and_save_daily_expenses(): void
     {
