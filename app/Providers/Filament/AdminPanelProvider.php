@@ -85,7 +85,6 @@ class AdminPanelProvider extends PanelProvider
             ->brandName('返利网运营后台')
             ->navigationGroups([
                 NavigationGroup::make('会员管理'),
-                NavigationGroup::make('推广管理'),
                 NavigationGroup::make('平台管理'),
                 NavigationGroup::make('域名管理'),
                 NavigationGroup::make('资金管理'),

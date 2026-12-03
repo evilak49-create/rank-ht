@@ -40,7 +40,7 @@ class PromotionChannelTest extends TestCase
             'name' => 'Promotion manager', 'permissions' => ['members.view', 'members.manage-promotion-channels'],
         ]));
         $this->actingAs($admin, 'web');
-        $this->get('/admin/promotion-channels')->assertOk();
+        $this->get('/admin/promotion-channels')->assertOk()->assertDontSee('回传配置');
         $this->get('/admin/promotion-channels/create')->assertOk();
         \Livewire\Livewire::test(\App\Filament\Resources\PromotionChannelResource\Pages\CreatePromotionChannel::class)
             ->fillForm(['name' => 'Ground team', 'notes' => 'East entrance'])
@@ -53,15 +53,29 @@ class PromotionChannelTest extends TestCase
             ])->assertHasNoErrors();
         $this->assertDatabaseHas('promotion_expenses', ['promotion_channel_id' => $channel->id, 'amount_cents' => 2500]);
 
-        $tracking = \Filament\Actions\Testing\TestAction::make('tracking')->table($channel);
-        \Livewire\Livewire::test(\App\Filament\Resources\PromotionChannelResource\Pages\ListPromotionChannels::class)
-            ->callAction($tracking, data: ['meta_pixel_id' => '1234567890', 'kwai_pixel_id' => 'KWAI-1', 'kwai_access_token' => 'token-fixture'])
-            ->assertHasNoActionErrors();
-        \Livewire\Livewire::test(\App\Filament\Resources\PromotionChannelResource\Pages\ListPromotionChannels::class)
-            ->callAction($tracking, data: ['meta_pixel_id' => '1234567891', 'kwai_pixel_id' => 'KWAI-1', 'kwai_access_token' => ''])
-            ->assertHasNoActionErrors();
-        $this->assertSame('1234567891', $channel->refresh()->meta_pixel_id);
-        $this->assertSame('token-fixture', $channel->kwai_access_token);
+        $this->assertNull($channel->meta_pixel_id);
+        $this->assertNull($channel->kwai_pixel_id);
+        $createPage = \App\Filament\Resources\PromotionChannelResource\Pages\CreatePromotionChannel::class;
+        \Livewire\Livewire::test($createPage)
+            ->assertFormFieldIsHidden('meta_pixel_id')->assertFormFieldIsHidden('kwai_pixel_id')
+            ->fillForm(['name' => 'Kwai ads', 'promotion_method' => 'kwai', 'kwai_pixel_id' => 'KWAI-1'])
+            ->assertFormFieldIsHidden('meta_pixel_id')->assertFormFieldIsVisible('kwai_access_token')
+            ->call('create')->assertHasFormErrors(['kwai_access_token' => 'required'])
+            ->fillForm(['kwai_access_token' => 'token-fixture'])->call('create')->assertHasNoFormErrors();
+        $kwai = PromotionChannel::where('name', 'Kwai ads')->sole();
+        $this->assertSame('KWAI-1', $kwai->kwai_pixel_id);
+        $this->assertSame('token-fixture', $kwai->kwai_access_token);
+        $this->assertNull($kwai->meta_pixel_id);
+
+        \Livewire\Livewire::test($createPage)
+            ->fillForm(['name' => 'Facebook ads', 'promotion_method' => 'kwai', 'kwai_pixel_id' => 'unused', 'kwai_access_token' => 'unused-token'])
+            ->fillForm(['promotion_method' => 'facebook', 'meta_pixel_id' => '1234567891'])
+            ->assertFormFieldIsVisible('meta_pixel_id')->assertFormFieldIsHidden('kwai_pixel_id')
+            ->call('create')->assertHasNoFormErrors();
+        $facebook = PromotionChannel::where('name', 'Facebook ads')->sole();
+        $this->assertSame('1234567891', $facebook->meta_pixel_id);
+        $this->assertNull($facebook->kwai_pixel_id);
+        $this->assertNull($facebook->kwai_access_token);
     }
 
     public function test_report_counts_first_post_binding_deposit_once_on_its_business_date(): void
