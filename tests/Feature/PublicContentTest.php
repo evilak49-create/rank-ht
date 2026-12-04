@@ -24,7 +24,7 @@ class PublicContentTest extends TestCase
         $operator->roles()->attach(AdminRole::create(['name' => '公告运营', 'permissions' => ['content.manage']]));
         $this->actingAs($operator, 'web')->get('/admin/announcements')->assertOk();
         Livewire::test(ListAnnouncements::class)
-            ->callAction('create_article', ['title' => '已发布公告', 'body_html' => '<p><strong>查看最新消息</strong></p>'])
+            ->callAction('create_article', ['title' => 'Aviso publicado', 'body_html' => '<p><strong>Veja as novidades</strong></p>'])
             ->assertHasNoActionErrors();
         $record = \App\Models\SiteArticle::query()->sole();
         $this->getJson('/api/v1/content/announcements/latest')->assertJsonPath('data', null);
@@ -33,12 +33,54 @@ class PublicContentTest extends TestCase
         app(Publishing::class)->article('announcement', null, [
             'title' => '历史定时公告', 'body' => '隐藏内容', 'published' => true, 'published_at' => now()->addDay(),
         ], $operator);
-        $this->getJson('/api/v1/content/announcements/'.$record->id)->assertJsonPath('data.body_html', '<p><strong>查看最新消息</strong></p>');
+        $this->getJson('/api/v1/content/announcements/'.$record->id)->assertJsonPath('data.body_html', '<p><strong>Veja as novidades</strong></p>');
 
-        $this->getJson('/api/v1/content/announcements/latest')->assertOk()->assertJsonPath('data.title', '已发布公告');
+        $this->getJson('/api/v1/content/announcements/latest')->assertOk()->assertJsonPath('data.title', 'Aviso publicado');
         $this->getJson('/api/v1/content/announcements')->assertOk()->assertJsonCount(1, 'data');
         $this->get('/admin/help-articles')->assertOk();
         $this->get('/admin/site-banners')->assertOk();
+    }
+
+    public function test_chinese_article_is_translated_with_markup_and_images_preserved(): void
+    {
+        \App\Models\AiSetting::query()->findOrFail(1)->fill(['model' => 'deepseek-flash', 'api_key' => 'test-key'])->save();
+        \Illuminate\Support\Facades\Http::fake([
+            'api.deepseek.com/*' => \Illuminate\Support\Facades\Http::response(['choices' => [[
+                'finish_reason' => 'stop',
+                'message' => ['content' => json_encode([
+                    'translations' => ['Como vincular?', 'Abra ', 'Detalhes', ' e confira.', 'Tela de cadastro'],
+                ])],
+            ]]]),
+        ]);
+
+        $operator = User::factory()->create(['panel_enabled' => true]);
+        $operator->roles()->attach(AdminRole::create(['name' => 'Operador', 'permissions' => ['content.manage']]));
+        $editor = app(\App\Content\SiteArticleEditor::class);
+        $fields = [
+            'title' => '如何绑定？',
+            'body_html' => '<p>打开<a href="/#/platforms">详情</a>并核对。</p><img src="/uploads/images/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.png" alt="注册截图">',
+            'published' => true,
+        ];
+        $article = $editor->save('help', null, $fields, $operator);
+        $this->assertSame('Como vincular?', $article->title);
+        $this->assertStringContainsString('<a href="/#/platforms">Detalhes</a>', $article->body_html);
+        $this->assertStringContainsString('alt="Tela de cadastro"', $article->body_html);
+        $this->assertStringContainsString('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.png', $article->body_html);
+        $this->assertSame('如何绑定？', $article->translation_source['title']);
+        $this->getJson('/api/v1/content/help/'.$article->id)->assertJsonMissingPath('data.translation_source');
+
+        $editor->save('help', $article, $fields, $operator);
+        \Illuminate\Support\Facades\Http::assertSentCount(1);
+
+        \Illuminate\Support\Facades\Http::swap(new \Illuminate\Http\Client\Factory);
+        \Illuminate\Support\Facades\Http::fake(['api.deepseek.com/*' => \Illuminate\Support\Facades\Http::response([], 503)]);
+        try {
+            $editor->save('help', $article->refresh(), array_replace($fields, ['title' => '修改标题']), $operator);
+            $this->fail('A failed translation must not be published.');
+        } catch (ValidationException) {
+            $this->assertSame('Como vincular?', $article->fresh()->title);
+            $this->assertSame('如何绑定？', $article->fresh()->translation_source['title']);
+        }
     }
 
     public function test_banner_accepts_a_hash_route_and_rejects_external_navigation(): void

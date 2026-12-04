@@ -12,7 +12,7 @@ class SiteArticle extends Model
 {
     protected function casts(): array
     {
-        return ['steps' => 'array', 'published' => 'boolean', 'published_at' => 'datetime'];
+        return ['steps' => 'array', 'translation_source' => 'array', 'published' => 'boolean', 'published_at' => 'datetime'];
     }
 
     #[Scope]

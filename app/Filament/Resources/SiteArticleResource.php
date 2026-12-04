@@ -3,6 +3,7 @@
 namespace App\Filament\Resources;
 
 use App\Content\Publishing;
+use App\Content\SiteArticleEditor;
 use App\Models\SiteArticle;
 use App\Models\User;
 use App\Storage\PublicImages;
@@ -54,8 +55,8 @@ abstract class SiteArticleResource extends Resource
             ->recordActions([
                 Action::make('edit_article')->label('编辑')->authorize(fn () => static::canViewAny())
                     ->schema(static::fields())
-                    ->fillForm(fn (SiteArticle $record): array => $record->only(['title', 'published'])
-                        + ['body_html' => app(Publishing::class)->editorBody($record)])
+                    ->fillForm(fn (SiteArticle $record): array => $record->only(['published'])
+                        + ($record->translation_source ?? ['title' => $record->title, 'body_html' => app(Publishing::class)->editorBody($record)]))
                     ->action(fn (Action $action, SiteArticle $record, array $data) => ActionForm::submit($action, fn () => static::save($record, $data))),
                 Action::make('publish')->label('确认发布')->requiresConfirmation()->authorize(fn () => static::canViewAny())
                     ->visible(fn (SiteArticle $record): bool => static::$articleType === 'announcement' && ! static::isLive($record))
@@ -81,7 +82,7 @@ abstract class SiteArticleResource extends Resource
     private static function fields(): array
     {
         return [
-            TextInput::make('title')->label(static::$articleType === 'help' ? '问题' : '标题')->maxLength(150)->required(),
+            TextInput::make('title')->label(static::$articleType === 'help' ? '问题' : '标题')->helperText('可输入中文或巴西葡萄牙语。中文保存时自动翻译为巴西葡萄牙语，会员端展示译文。')->maxLength(150)->required(),
             RichEditor::make('body_html')->label(static::$articleType === 'help' ? '回答' : '正文')->required()
                 ->toolbarButtons([
                     ['h2', 'h3', 'bold', 'italic', 'underline'],
@@ -111,7 +112,7 @@ abstract class SiteArticleResource extends Resource
             'target_type' => $record?->target_type,
             'target_id' => $record?->target_id,
         ];
-        app(Publishing::class)->article(static::$articleType, $record, $data, $operator);
+        app(SiteArticleEditor::class)->save(static::$articleType, $record, $data, $operator);
     }
 
     private static function isLive(SiteArticle $record): bool
