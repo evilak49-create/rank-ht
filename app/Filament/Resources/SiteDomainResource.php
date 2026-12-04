@@ -6,6 +6,8 @@ use App\Filament\Resources\SiteDomainResource\Pages\CreateSiteDomain;
 use App\Filament\Resources\SiteDomainResource\Pages\ListSiteDomains;
 use App\Models\SiteDomain;
 use App\Models\User;
+use Filament\Actions\DeleteAction;
+use Filament\Actions\EditAction;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
@@ -14,6 +16,7 @@ use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Validation\Rule;
 
 class SiteDomainResource extends Resource
@@ -40,6 +43,16 @@ class SiteDomainResource extends Resource
         return self::canViewAny();
     }
 
+    public static function canEdit(Model $record): bool
+    {
+        return self::canViewAny();
+    }
+
+    public static function canDelete(Model $record): bool
+    {
+        return self::canViewAny();
+    }
+
     public static function form(Schema $schema): Schema
     {
         $normalizeHost = fn (?string $state): string => strtolower(trim($state ?? ''));
@@ -49,7 +62,7 @@ class SiteDomainResource extends Resource
                 ->helperText('填写完整域名，例如 example.com。')
                 ->mutateStateForValidationUsing($normalizeHost)->dehydrateStateUsing($normalizeHost)
                 ->regex('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/D')
-                ->unique(),
+                ->unique(ignoreRecord: true),
             Select::make('purpose')->label('用途')->options(SiteDomain::PURPOSES)->required()
                 ->rules([Rule::in(array_keys(SiteDomain::PURPOSES))]),
         ]);
@@ -61,7 +74,11 @@ class SiteDomainResource extends Resource
             TextColumn::make('host')->label('域名')->searchable(),
             TextColumn::make('purpose')->label('用途')->badge()->formatStateUsing(fn (string $state): string => SiteDomain::PURPOSES[$state]),
             TextColumn::make('created_at')->label('添加时间')->dateTime()->sortable(),
-        ])->filters([SelectFilter::make('purpose')->label('用途')->options(SiteDomain::PURPOSES)]);
+        ])->filters([SelectFilter::make('purpose')->label('用途')->options(SiteDomain::PURPOSES)])
+            ->recordActions([
+                EditAction::make()->label('编辑')->modalHeading('编辑域名'),
+                DeleteAction::make()->label('删除')->modalHeading('删除域名'),
+            ]);
     }
 
     public static function getPages(): array
