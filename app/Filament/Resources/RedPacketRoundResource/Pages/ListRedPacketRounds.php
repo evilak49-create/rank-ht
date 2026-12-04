@@ -18,6 +18,6 @@ class ListRedPacketRounds extends ListRecords
     {
         return [RedPacketRoundResource::pageCopyAction(), RedPacketRoundResource::thresholdAction(),
             RedPacketRoundResource::ratioAction(), RedPacketRoundResource::dailyRangeAction(),
-            RedPacketRoundResource::inviteRequirementsAction()];
+            RedPacketRoundResource::inviteRequirementsAction(), RedPacketRoundResource::inviteMessageAction()];
     }
 }

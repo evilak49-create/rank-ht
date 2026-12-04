@@ -338,6 +338,7 @@ class RedPacketTest extends TestCase
         Livewire::test(ListRedPacketRounds::class)->assertActionHidden('configure_threshold');
         Livewire::test(ListRedPacketRounds::class)->assertActionHidden('configure_daily_range');
         Livewire::test(ListRedPacketRounds::class)->assertActionHidden('configure_invite_requirements');
+        Livewire::test(ListRedPacketRounds::class)->assertActionHidden('configure_invite_message');
         $operator->roles()->attach(AdminRole::create(['name' => '审批管理', 'permissions' => ['pix.review', 'red-packets.manage']]));
         $this->get('/admin/pix-withdrawals')->assertOk()->assertSee('52998224725')
             ->assertSee('审核订单')->assertSee('处理记录')->assertDontSee('查看完整 CPF');
@@ -435,6 +436,10 @@ class RedPacketTest extends TestCase
 
         $operator = $this->operator(['red-packets.manage']);
         $this->actingAs($operator, 'web');
+        $message = "Venha participar do QVIP!
+Use o meu convite.";
+        Livewire::test(ListRedPacketRounds::class)->callAction('configure_invite_message', ['message' => $message])
+            ->assertHasNoActionErrors();
         Livewire::test(ListRedPacketRounds::class)->callAction('configure_page_copy', [
             'opening_title' => '好友红包活动', 'opening_description' => '邀请好友累积奖励。',
             'open_label' => '打开红包', 'balance_title' => '本轮累计', 'invite_label' => '邀请伙伴',
@@ -446,6 +451,7 @@ class RedPacketTest extends TestCase
         $this->actingAs($member, 'member');
         $response = $this->getJson('/api/v1/red-packets')->assertOk()
             ->assertJsonPath('data.page_copy.opening_title', '好友红包活动')
+            ->assertJsonPath('data.page_copy.invite_message', $message)
             ->assertJsonPath('data.page_copy.rules_title', '参与说明')
             ->assertJsonPath('data.round.id', $round->id)
             ->assertJsonPath('data.round.threshold_cents', 10000);

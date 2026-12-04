@@ -23,6 +23,7 @@ class RedPackets
         'open_label' => '拆开红包',
         'balance_title' => '累计红包',
         'invite_label' => '邀请好友',
+        'invite_message' => null,
         'rules_title' => '活动规则',
         'rules_html' => '<p>拆开红包后可获得本轮提现目标金额的一部分作为初始奖励。每天可拆一次免费红包。每位好友通过邀请链接注册后获得一个待拆红包，拆开时按照剩余差额和当前活动比例发放奖励。差额低于 R$ 0,10 时，拆开邀请红包可补齐。</p>'
             .'<p>邀请链接可跨轮次使用。达到本轮目标后，待拆邀请红包保留到下一轮。达标后可通过 Pix 提现。</p>',
@@ -175,6 +176,16 @@ class RedPackets
         return $this->version(['page_copy' => $copy], $operator);
     }
 
+    public function saveInviteMessage(?string $message, User $operator): RedPacketRule
+    {
+        abort_unless($operator->hasPermission('red-packets.manage'), 403);
+        $copy = Validator::make(['message' => $message === null ? null : trim($message)], [
+            'message' => ['nullable', 'string', 'max:500'],
+        ])->validate();
+
+        return $this->version(['page_copy' => ['invite_message' => $copy['message'] === '' ? null : $copy['message']]], $operator);
+    }
+
     private function sanitizeRules(string $html): string
     {
         $config = (new HtmlSanitizerConfig)->allowElement('a', ['href', 'title'])
@@ -191,6 +202,10 @@ class RedPackets
         return DB::transaction(function () use ($changes, $operator): RedPacketRule {
             RedPacketRule::query()->oldest('id')->lockForUpdate()->firstOrFail();
             $active = RedPacketRule::query()->latest('id')->lockForUpdate()->firstOrFail();
+
+            if (isset($changes['page_copy'])) {
+                $changes['page_copy'] += $active->page_copy ?? [];
+            }
 
             return RedPacketRule::create($changes + ['user_id' => $operator->id]
                 + $active->only(['threshold_cents', 'page_copy', 'ratio_bps', 'daily_min_cents', 'daily_max_cents', 'invite_requirements']));

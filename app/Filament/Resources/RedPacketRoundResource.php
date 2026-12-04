@@ -126,6 +126,18 @@ class RedPacketRoundResource extends Resource
             ->successNotificationTitle('已保存有效下级条件');
     }
 
+    public static function inviteMessageAction(): Action
+    {
+        return Action::make('configure_invite_message')->label('邀请文案')
+            ->authorize(fn (): bool => self::allowed('red-packets.manage'))
+            ->fillForm(fn (): array => ['message' => app(RedPackets::class)->pageCopy()['invite_message']])
+            ->schema([Textarea::make('message')->label('邀请文案')->rows(4)->maxLength(500)
+                ->helperText('复制或分享时会自动附上会员专属邀请链接。留空使用默认文案。')])
+            ->action(fn (Action $action, array $data) => ActionForm::submit($action,
+                fn () => app(RedPackets::class)->saveInviteMessage($data['message'] ?? null, Filament::auth()->user())))
+            ->successNotificationTitle('邀请文案已更新');
+    }
+
     public static function pageCopyAction(): Action
     {
         return Action::make('configure_page_copy')->label('设置红包活动文案')
