@@ -33,7 +33,7 @@ class Member extends Authenticatable
 
     public function promotionChannel(): BelongsTo
     {
-        return $this->belongsTo(PromotionChannel::class);
+        return $this->belongsTo(PromotionChannel::class)->withTrashed();
     }
 
     public function promotionInvitation(): HasOne

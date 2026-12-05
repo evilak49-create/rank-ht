@@ -89,6 +89,74 @@ class PromotionChannelTest extends TestCase
         $this->assertNull($facebook->kwai_access_token);
     }
 
+    public function test_channel_list_edits_and_deletes_channels_with_history(): void
+    {
+        $admin = \App\Models\User::factory()->create();
+        $admin->forceFill(['panel_enabled' => true])->save();
+        $role = \App\Models\AdminRole::create([
+            'name' => 'Promotion manager', 'permissions' => ['members.view', 'members.manage-promotion-channels'],
+        ]);
+        $admin->roles()->attach($role);
+        $this->actingAs($admin, 'web');
+
+        $channel = PromotionChannel::create(['name' => 'Original', 'promotion_host' => 'promo.example.test']);
+        $channel->forceFill(['kwai_pixel_id' => 'KWAI-1', 'kwai_access_token' => 'existing-token'])->save();
+        $member = Member::create([
+            'phone' => '11912345678', 'password' => 'example-pass-123', 'promotion_channel_id' => $channel->id,
+        ]);
+        app(\App\Promotion\PromotionReport::class)->saveExpense($channel, '2026-11-27', '25.00');
+        $url = route('promotion.visit', ['channel' => $channel->code], absolute: false);
+        $edit = \Filament\Actions\Testing\TestAction::make('edit')->table($channel);
+        $delete = \Filament\Actions\Testing\TestAction::make('delete')->table($channel);
+        $list = \App\Filament\Resources\PromotionChannelResource\Pages\ListPromotionChannels::class;
+        \Livewire\Livewire::test($list)
+            ->mountAction($edit)
+            ->assertSchemaStateSet(['promotion_method' => 'kwai', 'kwai_pixel_id' => 'KWAI-1', 'kwai_access_token' => null])
+            ->fillForm(['name' => 'Updated', 'notes' => 'Updated notes'])
+            ->callMountedAction()->assertHasNoActionErrors();
+        $channel->refresh();
+        $this->assertSame('Updated', $channel->name);
+        $this->assertSame('Updated notes', $channel->notes);
+        $this->assertSame('existing-token', $channel->kwai_access_token);
+        $this->assertSame('https://promo.example.test'.$url, $channel->promotionUrl());
+        $this->get($url)->assertRedirect('/');
+
+        \Livewire\Livewire::test($list)->callAction($edit, data: [
+            'name' => 'Updated', 'promotion_method' => 'facebook', 'meta_pixel_id' => '12345678',
+        ])->assertHasNoActionErrors();
+        $channel->refresh();
+        $this->assertSame('12345678', $channel->meta_pixel_id);
+        $this->assertNull($channel->kwai_access_token);
+        $this->assertNull($channel->kwai_pixel_id);
+        $this->get($url)->assertRedirect('/');
+        $click = DB::table('promotion_clicks')->where('promotion_channel_id', $channel->id)->value('id');
+        $request = \Illuminate\Http\Request::create('/', cookies: [
+            'promotion_visit' => implode(':', ['visitor', $channel->id, now()->timestamp, $click]),
+        ]);
+        $attribution = app(\App\Promotion\PromotionAttribution::class);
+        $this->assertSame($channel->id, $attribution->channelId($request));
+        $this->assertSame($click, $attribution->clickId($request));
+        $this->assertSame('12345678', app(PromotionTracking::class)->view($click)['pixel_id']);
+
+        \Livewire\Livewire::test($list)->callAction($delete)->assertHasNoActionErrors()
+            ->assertCanNotSeeTableRecords([$channel]);
+        $this->assertSoftDeleted($channel);
+        $this->assertTrue($member->fresh()->promotionChannel->is($channel));
+        $this->get('/admin/members')->assertOk()->assertSee('Updated（已删除）');
+        $this->assertDatabaseHas('promotion_expenses', ['promotion_channel_id' => $channel->id, 'amount_cents' => 2500]);
+        $this->assertDatabaseHas('promotion_visits', ['promotion_channel_id' => $channel->id]);
+        $this->get($url)->assertNotFound();
+        $this->assertNull($attribution->channelId($request));
+        $this->assertNull($attribution->clickId($request));
+        $this->assertNull(app(PromotionTracking::class)->view($click));
+
+        $other = PromotionChannel::create(['name' => 'Read-only channel']);
+        $role->update(['permissions' => ['members.view']]);
+        \Livewire\Livewire::test($list)->assertCanSeeTableRecords([$other])
+            ->assertActionHidden(\Filament\Actions\Testing\TestAction::make('edit')->table($other))
+            ->assertActionHidden(\Filament\Actions\Testing\TestAction::make('delete')->table($other));
+    }
+
     public function test_report_counts_first_post_binding_deposit_once_on_its_business_date(): void
     {
         $this->travelTo(\Illuminate\Support\Carbon::parse('2026-11-27 12:00:00', 'UTC'));

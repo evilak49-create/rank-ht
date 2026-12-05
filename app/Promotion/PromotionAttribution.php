@@ -58,7 +58,8 @@ class PromotionAttribution
             return null;
         }
 
-        return DB::table('promotion_clicks')->where('promotion_channel_id', (int) $channel)->where('id', $click)->value('id');
+        return DB::table('promotion_clicks')->where('promotion_channel_id', (int) $channel)->where('id', $click)
+            ->whereIn('promotion_channel_id', PromotionChannel::query()->select('id'))->value('id');
     }
 
     private function read(Request $request): array

@@ -6,7 +6,9 @@
 
 <div class="px-3 py-2 text-sm">
     <div>
-        @if ($channel && \App\Filament\Resources\PromotionChannelResource::canViewAny())
+        @if ($channel?->trashed())
+            {{ $channel->name }}（已删除）
+        @elseif ($channel && \App\Filament\Resources\PromotionChannelResource::canViewAny())
             <a class="underline" href="{{ \App\Filament\Resources\PromotionChannelResource::getUrl('index', ['tableFilters' => ['channel' => ['id' => $channel->id]]]) }}">{{ $channel->name }}</a>
         @else
             {{ $channel?->name ?? '—' }}

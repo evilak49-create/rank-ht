@@ -8,6 +8,8 @@ use App\Models\PromotionChannel;
 use App\Models\User;
 use App\Promotion\PromotionReport;
 use Filament\Actions\Action;
+use Filament\Actions\DeleteAction;
+use Filament\Actions\EditAction;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
@@ -55,6 +57,11 @@ class PromotionChannelResource extends Resource
         return self::canCreate();
     }
 
+    public static function canDelete(Model $record): bool
+    {
+        return self::canCreate();
+    }
+
     public static function form(Schema $schema): Schema
     {
         return $schema->components([
@@ -68,7 +75,10 @@ class PromotionChannelResource extends Resource
                 ->required()->maxLength(64)->regex('/\A[A-Za-z0-9_-]+\z/'),
             TextInput::make('kwai_access_token')->label('Kwai Access Token')
                 ->visible(fn (Get $get): bool => $get('promotion_method') === 'kwai')
-                ->required()->password()->maxLength(2048),
+                ->required(fn (?PromotionChannel $record): bool => blank($record?->kwai_access_token))
+                ->password()->maxLength(2048)
+                ->helperText(fn (?PromotionChannel $record): ?string => filled($record?->kwai_access_token)
+                    ? '留空保留已保存的 Token。' : null),
             TextInput::make('meta_pixel_id')->label('Facebook Pixel ID')
                 ->visible(fn (Get $get): bool => $get('promotion_method') === 'facebook')
                 ->required()->maxLength(32)->regex('/\A[0-9]+\z/'),
@@ -110,6 +120,24 @@ class PromotionChannelResource extends Resource
                         filled($data['id'] ?? null), fn (Builder $query): Builder => $query->whereKey((int) $data['id']),
                     )),
             ])->recordActions([
+                EditAction::make()->label('编辑')->modalHeading('编辑渠道')
+                    ->authorize(fn (PromotionChannel $record): bool => self::canEdit($record))
+                    ->mutateRecordDataUsing(fn (array $data, PromotionChannel $record): array => [
+                        ...$data,
+                        'promotion_method' => match (true) {
+                            filled($record->kwai_pixel_id) => 'kwai',
+                            filled($record->meta_pixel_id) => 'facebook',
+                            default => null,
+                        },
+                    ])
+                    ->using(function (PromotionChannel $record, array $data): PromotionChannel {
+                        $record->fillPromotionSettings($data)->save();
+
+                        return $record;
+                    }),
+                DeleteAction::make()->label('删除')->modalHeading('删除渠道')
+                    ->authorize(fn (PromotionChannel $record): bool => self::canDelete($record))
+                    ->modalDescription('删除后，推广网址将失效。已归因会员和历史推广数据会保留。'),
                 Action::make('expense')->label('录入或修改费用')->authorize(fn (): bool => self::canCreate())
                     ->modalHeading('每日推广费用')
                     ->fillForm(fn (PromotionChannel $record): array => [

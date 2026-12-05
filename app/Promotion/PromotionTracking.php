@@ -52,7 +52,8 @@ class PromotionTracking
     {
         $event = $this->record($clickId, 'view', $clickId);
         $activePixel = DB::table('promotion_clicks as clicks')->join('promotion_channels as channels', 'channels.id', '=', 'clicks.promotion_channel_id')
-            ->where('clicks.id', $clickId)->whereColumn('clicks.meta_pixel_id', 'channels.meta_pixel_id')->value('clicks.meta_pixel_id');
+            ->whereNull('channels.deleted_at')->where('clicks.id', $clickId)
+            ->whereColumn('clicks.meta_pixel_id', 'channels.meta_pixel_id')->value('clicks.meta_pixel_id');
 
         return $event ? $this->metaPayload($event, $activePixel) : null;
     }
@@ -91,13 +92,15 @@ class PromotionTracking
 
     private function clickRecord(string $id): ?stdClass
     {
-        return DB::table('promotion_clicks')->where('id', $id)->first();
+        return DB::table('promotion_clicks')->where('id', $id)
+            ->whereIn('promotion_channel_id', PromotionChannel::query()->select('id'))->first();
     }
 
     public function pendingMeta(Member $member): array
     {
         return DB::table('promotion_conversion_events as events')->join('promotion_clicks as clicks', 'clicks.id', '=', 'events.promotion_click_id')
             ->join('promotion_channels as channels', 'channels.id', '=', 'clicks.promotion_channel_id')
+            ->whereNull('channels.deleted_at')
             ->where('events.member_id', $member->id)->whereNull('events.meta_queued_at')
             ->whereColumn('channels.meta_pixel_id', 'clicks.meta_pixel_id')
             ->orderBy('events.created_at')->orderBy('events.id')->limit(25)
