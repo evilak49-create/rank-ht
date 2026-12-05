@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Platforms\PlatformAdministration;
 use App\Platforms\PlatformNetwork;
 use App\Platforms\PlatformQueryFailure;
+use App\Points\PlatformRebateTiers;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Facades\Filament;
@@ -17,6 +18,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Group;
+use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Components\Wizard\Step;
@@ -100,7 +102,7 @@ class PlatformResource extends Resource
                         'name', 'promotion_url', 'logo_url', 'description', 'rating', 'featured_position',
                         'guarantee_amount_brl',
                         'minimum_deposit_brl', 'minimum_withdrawal_brl', 'withdrawal_time', 'support_url',
-                    ]))
+                    ]) + $record->virtualTierFormState())
                     ->action(fn (Action $action, Platform $record, array $data) => ActionForm::submit($action, fn () => app(PlatformAdministration::class)->update(
                         $record, PublicImageField::retain($data, 'logo_url', $record->logo_url), self::operator(),
                     ))),
@@ -152,6 +154,7 @@ class PlatformResource extends Resource
                     'network', 'name', 'promotion_url', 'image_upload', 'description', 'rating', 'featured_position',
                     'guarantee_amount_brl',
                     'minimum_deposit_brl', 'minimum_withdrawal_brl', 'withdrawal_time', 'support_url',
+                    'virtual_max_wager_multiplier', 'virtual_max_rebate_percent',
                 ]);
                 ActionForm::submit($action, fn () => app(PlatformAdministration::class)->create(
                     PublicImageField::retain($profile, 'logo_url', null), self::operator(), $data,
@@ -279,6 +282,17 @@ class PlatformResource extends Resource
                 ->unique(table: Platform::class, ignoreRecord: true)
                 ->validationMessages(['unique' => '该精选位置已被占用。'])
                 ->helperText('填入 1 到 10 可加入首页精选，留空可移除。'),
+            Section::make('虚拟档位')
+                ->description('用于此平台的前台返利展示和最高可领取返利预估。两个字段可同时留空。')
+                ->columns(2)
+                ->schema([
+                    TextInput::make('virtual_max_wager_multiplier')->label('虚拟最高倍数')->inputMode('decimal')->suffix('倍')
+                        ->required(fn (Get $get, ?Platform $record): bool => ! $record?->hasPartialVirtualTier() && filled($get('virtual_max_rebate_percent')))
+                        ->rules(PlatformRebateTiers::VIRTUAL_MULTIPLIER_RULES),
+                    TextInput::make('virtual_max_rebate_percent')->label('虚拟返利比例')->inputMode('decimal')->suffix('%')
+                        ->required(fn (Get $get, ?Platform $record): bool => ! $record?->hasPartialVirtualTier() && filled($get('virtual_max_wager_multiplier')))
+                        ->rules(PlatformRebateTiers::VIRTUAL_PERCENT_RULES),
+                ]),
         ];
     }
 

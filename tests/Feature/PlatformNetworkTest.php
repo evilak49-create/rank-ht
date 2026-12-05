@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Filament\Pages\RebateConfiguration;
 use App\Filament\Resources\PlatformResource\Pages\ListPlatforms;
 use App\Models\AdminRole;
+use App\Models\Member;
 use App\Models\Platform;
 use App\Models\PointRule;
 use App\Models\User;
@@ -64,6 +65,7 @@ class PlatformNetworkTest extends TestCase
             'network' => 'panda',
             'guarantee_amount_brl' => '1000000.50',
             'minimum_deposit_brl' => '10.50', 'minimum_withdrawal_brl' => '20.00',
+            'virtual_max_wager_multiplier' => '25', 'virtual_max_rebate_percent' => '10.125',
             'withdrawal_time' => '5–30 min', 'support_url' => 'https://support.example.test/chat',
             'endpoint' => 'https://partner.example.test/api/backend/trpc/user.list',
             'admin_host' => 'admin.example.test', 'token' => 'test-only-token', 'account' => 'fixture',
@@ -94,7 +96,10 @@ class PlatformNetworkTest extends TestCase
 
         $edit = TestAction::make('edit_profile')->table($platform);
         Livewire::test(ListPlatforms::class)->mountAction($edit)
-            ->assertActionDataSet(['guarantee_amount_brl' => '1000000.50']);
+            ->assertActionDataSet([
+                'guarantee_amount_brl' => '1000000.50',
+                'virtual_max_wager_multiplier' => '25.000000', 'virtual_max_rebate_percent' => '10.125000',
+            ]);
         Livewire::test(ListPlatforms::class)->callAction($edit, ['support_url' => 'http://support.example.test/chat'])
             ->assertHasActionErrors(['support_url']);
         Livewire::test(ListPlatforms::class)->callAction($edit, ['minimum_withdrawal_brl' => '25.75', 'withdrawal_time' => null])
@@ -115,7 +120,34 @@ class PlatformNetworkTest extends TestCase
         $this->assertDatabaseCount('platforms', 1);
     }
 
-    public function test_shared_rebate_configuration_applies_to_every_platform(): void
+    public function test_virtual_tier_migration_preserves_existing_platform_displays(): void
+    {
+        $migration = require database_path('migrations/2026_12_05_000002_move_virtual_rebate_tiers_to_platforms.php');
+        $migration->down();
+        PointRule::query()->latest('id')->firstOrFail()->forceFill([
+            'virtual_max_wager_multiplier_micros' => 25_000_000,
+            'virtual_max_rebate_percent_micros' => 12_500_000,
+        ])->save();
+        $platform = Platform::create(['name' => 'Existing', 'promotion_url' => 'https://example.test/existing', 'rating' => 5]);
+
+        $migration->up();
+        $this->assertSame(25_000_000, $platform->refresh()->virtual_max_wager_multiplier_micros);
+        $this->assertSame(12_500_000, $platform->virtual_max_rebate_percent_micros);
+        $this->assertNull(Platform::create([
+            'name' => 'New', 'promotion_url' => 'https://example.test/new', 'rating' => 5,
+        ])->virtual_max_wager_multiplier_micros);
+
+        $platform->forceFill(['virtual_max_rebate_percent_micros' => null])->save();
+        $this->actingAs($this->operator(['platforms.view', 'platforms.edit']), 'web');
+        $edit = TestAction::make('edit_profile')->table($platform);
+        Livewire::test(ListPlatforms::class)->callAction($edit, ['name' => 'Updated'])->assertHasNoActionErrors();
+        $this->assertSame(25_000_000, $platform->refresh()->virtual_max_wager_multiplier_micros);
+        $this->assertNull($platform->virtual_max_rebate_percent_micros);
+        Livewire::test(ListPlatforms::class)->callAction($edit, ['virtual_max_wager_multiplier' => '26'])
+            ->assertHasActionErrors(['virtual_max_rebate_percent']);
+    }
+
+    public function test_virtual_tiers_are_platform_specific_and_actual_tiers_are_shared(): void
     {
         $operator = $this->operator(['platforms.view', 'platforms.edit', 'points.manage-rules']);
         $first = app(PlatformAdministration::class)->create([
@@ -140,34 +172,55 @@ class PlatformNetworkTest extends TestCase
             ->assertJsonPath('data.max_rebate_percent', '0.500000')
             ->assertJsonPath('data.estimated_rebate_percent', '0.500000');
 
-        Livewire::test(RebateConfiguration::class)->set('data.virtual_max_wager_multiplier', '100')
-            ->call('save')->assertHasErrors(['data.virtual_max_rebate_percent']);
-        Livewire::test(RebateConfiguration::class)->set('data.virtual_max_wager_multiplier', '100')
-            ->set('data.virtual_max_rebate_percent', '100')->set('data.tiers', [
+        $this->get('/admin/rebate-configuration')->assertDontSee('虚拟档位');
+        $firstEdit = TestAction::make('edit_profile')->table($first);
+        Livewire::test(ListPlatforms::class)->callAction($firstEdit, ['virtual_max_wager_multiplier' => '100'])
+            ->assertHasActionErrors(['virtual_max_rebate_percent']);
+        Livewire::test(ListPlatforms::class)->callAction($firstEdit, [
+            'virtual_max_wager_multiplier' => '100', 'virtual_max_rebate_percent' => '60.5',
+        ])->assertHasNoActionErrors();
+        $secondEdit = TestAction::make('edit_profile')->table($second);
+        Livewire::test(ListPlatforms::class)->callAction($secondEdit, [
+            'virtual_max_wager_multiplier' => '25', 'virtual_max_rebate_percent' => '12.5',
+        ])->assertHasNoActionErrors();
+        Livewire::test(RebateConfiguration::class)->set('data.tiers', [
             ['wager_multiplier' => '4', 'rebate_percent' => '3'],
             ['wager_multiplier' => '2', 'rebate_percent' => '1'],
         ])->call('save')->assertHasNoErrors();
-        $this->assertDatabaseHas('point_rules', [
-            'virtual_max_wager_multiplier_micros' => 100_000_000, 'virtual_max_rebate_percent_micros' => 100_000_000,
-        ]);
         Livewire::test(RebateConfiguration::class)->set('data.tiers', [
             ['wager_multiplier' => '2.0', 'rebate_percent' => '1'],
             ['wager_multiplier' => '2.00', 'rebate_percent' => '3'],
         ])->call('save')->assertHasErrors(['data.tiers']);
 
-        foreach ([$first, $second] as $platform) {
-            $this->getJson('/api/v1/platforms/'.$platform->id)->assertOk()
+        foreach ([$first->id => '60.500000', $second->id => '12.500000'] as $id => $estimatedPercent) {
+            $this->getJson('/api/v1/platforms/'.$id)->assertOk()
                 ->assertJsonPath('data.min_rebate_wager_multiplier', '2.000000')
                 ->assertJsonPath('data.max_rebate_percent', '3.000000')
-                ->assertJsonPath('data.estimated_rebate_percent', '100.000000')
+                ->assertJsonPath('data.estimated_rebate_percent', $estimatedPercent)
                 ->assertJsonPath('data.rebate_tiers.1.wager_multiplier', '4.000000');
         }
         foreach (['/api/v1/platforms', '/api/v1/platforms/featured'] as $path) {
             $this->getJson($path)->assertOk()
                 ->assertJsonPath('data.0.id', $first->id)
                 ->assertJsonPath('data.0.max_rebate_percent', '3.000000')
-                ->assertJsonPath('data.0.estimated_rebate_percent', '100.000000');
+                ->assertJsonPath('data.0.estimated_rebate_percent', '60.500000');
         }
+        $this->getJson('/api/v1/platforms')->assertJsonPath('data.1.estimated_rebate_percent', '12.500000');
+
+        $member = Member::create(['phone' => '11912345678', 'password' => 'test-password']);
+        $this->actingAs($member, 'member')->withSession(['member_session_version' => 0]);
+        $this->putJson('/api/v1/platform-favorites/'.$second->id)->assertNoContent();
+        $this->getJson('/api/v1/platform-favorites')->assertOk()
+            ->assertJsonPath('data.0.estimated_rebate_percent', '12.500000');
+        $this->getJson('/api/v1/platforms/bindable')->assertOk()
+            ->assertJsonPath('data.0.estimated_rebate_percent', '60.500000')
+            ->assertJsonPath('data.1.estimated_rebate_percent', '12.500000');
+        $this->actingAs($operator, 'web');
+
+        Livewire::test(ListPlatforms::class)->callAction($secondEdit, [
+            'virtual_max_wager_multiplier' => null, 'virtual_max_rebate_percent' => null,
+        ])->assertHasNoActionErrors();
+        $this->getJson('/api/v1/platforms/'.$second->id)->assertJsonPath('data.estimated_rebate_percent', '3.000000');
 
         Livewire::test(RebateConfiguration::class)->set('data.tiers', [])->call('save')->assertHasNoErrors();
         $this->getJson('/api/v1/platforms/featured')->assertOk()->assertJsonPath('data.0.estimated_rebate_percent', null);

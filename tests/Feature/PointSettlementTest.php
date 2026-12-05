@@ -247,10 +247,6 @@ class PointSettlementTest extends TestCase
     {
         [$member, $binding] = $this->scenario(11000);
         $this->fakeTotals(11000, 42000);
-        $tiers = [
-            ['wager_multiplier' => '1', 'rebate_percent' => '1'],
-            ['wager_multiplier' => '3', 'rebate_percent' => '3'],
-        ];
         PointRule::query()->latest('id')->firstOrFail()->forceFill(['rebate_tiers' => [
             ['multiplier_micros' => 1_000_000, 'percent_micros' => 1_000_000],
             ['multiplier_micros' => 3_000_000, 'percent_micros' => 3_000_000],
@@ -259,11 +255,9 @@ class PointSettlementTest extends TestCase
         $url = "/api/v1/cashback/{$binding->id}";
         $this->getJson($url)->assertOk()->assertJsonPath('data.current_cents', 300)->assertJsonPath('data.estimated_cents', 300);
 
-        $operator = User::factory()->create(['panel_enabled' => true]);
-        $operator->roles()->attach(AdminRole::create(['name' => '返利配置', 'permissions' => ['points.manage-rules']]));
-        app(\App\Points\PlatformRebateTiers::class)->save([
-            'tiers' => $tiers, 'virtual_max_wager_multiplier' => '100', 'virtual_max_rebate_percent' => '100',
-        ], $operator);
+        $binding->platform->forceFill([
+            'virtual_max_wager_multiplier_micros' => 100_000_000, 'virtual_max_rebate_percent_micros' => 100_000_000,
+        ])->save();
         $this->getJson($url)->assertOk()
             ->assertJsonPath('data.current_cents', 300)->assertJsonPath('data.estimated_cents', 10_000)
             ->assertJsonPath('data.estimated_wager_multiplier', '100.000000')->assertJsonPath('data.estimated_rebate_percent', '100.000000');

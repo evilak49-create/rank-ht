@@ -101,8 +101,6 @@ class PlatformRebateTiers
         abort_unless($operator->hasPermission('points.manage-rules'), 403);
         $fields = Validator::make($data, [
             'tiers' => ['present', 'array'],
-            'virtual_max_wager_multiplier' => [...self::VIRTUAL_MULTIPLIER_RULES, 'required_with:virtual_max_rebate_percent'],
-            'virtual_max_rebate_percent' => [...self::VIRTUAL_PERCENT_RULES, 'required_with:virtual_max_wager_multiplier'],
             'tiers.*' => ['array:wager_multiplier,rebate_percent'],
             'tiers.*.wager_multiplier' => self::MULTIPLIER_RULES,
             'tiers.*.rebate_percent' => self::PERCENT_RULES,
@@ -120,16 +118,12 @@ class PlatformRebateTiers
 
         $tiers = array_values($tiers);
 
-        return DB::transaction(function () use ($tiers, $operator, $fields): PointRule {
+        return DB::transaction(function () use ($tiers, $operator): PointRule {
             PointRule::query()->oldest('id')->lockForUpdate()->firstOrFail();
             $active = PointRule::query()->latest('id')->lockForUpdate()->firstOrFail();
 
             return PointRule::create($active->only(['points_per_brl_micros', 'wager_multiplier_micros']) + [
                 'rebate_tiers' => $tiers, 'user_id' => $operator->id,
-                'virtual_max_wager_multiplier_micros' => isset($fields['virtual_max_wager_multiplier'])
-                    ? PointRules::toUnits((string) $fields['virtual_max_wager_multiplier']) : null,
-                'virtual_max_rebate_percent_micros' => isset($fields['virtual_max_rebate_percent'])
-                    ? PointRules::toUnits((string) $fields['virtual_max_rebate_percent']) : null,
                 'rebate_percent_micros' => $tiers[0]['percent_micros'] ?? 0,
                 'rebate_wager_multiplier_micros' => $tiers[0]['multiplier_micros'] ?? null,
             ]);

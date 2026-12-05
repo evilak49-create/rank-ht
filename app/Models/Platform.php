@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Platforms\PlatformNetwork;
+use App\Points\PointRules;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Attributes\Scope;
@@ -14,6 +15,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'name', 'promotion_url', 'logo_url', 'description', 'rating', 'featured_position', 'network',
     'guarantee_amount_brl', 'max_rebate_percent',
     'minimum_deposit_brl', 'minimum_withdrawal_brl', 'withdrawal_time', 'support_url',
+    'virtual_max_wager_multiplier_micros', 'virtual_max_rebate_percent_micros',
 ])]
 #[Hidden(['draft_query', 'active_query', 'query_retry_token'])]
 class Platform extends Model
@@ -30,6 +32,8 @@ class Platform extends Model
             'minimum_deposit_brl' => 'decimal:2',
             'minimum_withdrawal_brl' => 'decimal:2',
             'max_rebate_percent' => 'decimal:6',
+            'virtual_max_wager_multiplier_micros' => 'integer',
+            'virtual_max_rebate_percent_micros' => 'integer',
             'network' => PlatformNetwork::class,
             'manually_disabled' => 'boolean',
             'archived_at' => 'datetime',
@@ -59,6 +63,21 @@ class Platform extends Model
             $this->active_query_revision !== null => 'available',
             default => 'pending',
         };
+    }
+
+    public function hasPartialVirtualTier(): bool
+    {
+        return ($this->virtual_max_wager_multiplier_micros === null) !== ($this->virtual_max_rebate_percent_micros === null);
+    }
+
+    public function virtualTierFormState(): array
+    {
+        return [
+            'virtual_max_wager_multiplier' => $this->virtual_max_wager_multiplier_micros === null
+                ? null : PointRules::display($this->virtual_max_wager_multiplier_micros),
+            'virtual_max_rebate_percent' => $this->virtual_max_rebate_percent_micros === null
+                ? null : PointRules::display($this->virtual_max_rebate_percent_micros),
+        ];
     }
 
     public function bindings(): HasMany

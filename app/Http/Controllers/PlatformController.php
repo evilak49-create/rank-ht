@@ -37,6 +37,10 @@ class PlatformController extends Controller
         'minimum_deposit_brl', 'minimum_withdrawal_brl', 'withdrawal_time', 'support_url',
     ];
 
+    private const VIRTUAL_TIER_FIELDS = [
+        'virtual_max_wager_multiplier_micros', 'virtual_max_rebate_percent_micros',
+    ];
+
     public function index(Request $request): JsonResponse
     {
         return $this->listPlatforms($request);
@@ -50,7 +54,8 @@ class PlatformController extends Controller
     private function listPlatforms(Request $request, ?int $memberId = null): JsonResponse
     {
         $filters = $request->validate(['search' => 'nullable|string|max:120']);
-        $query = Platform::query()->select(self::PUBLIC_FIELDS)->available()->withPublicReviewCount()->orderBy('name')->orderBy('id');
+        $query = Platform::query()->select([...self::PUBLIC_FIELDS, ...self::VIRTUAL_TIER_FIELDS])
+            ->available()->withPublicReviewCount()->orderBy('name')->orderBy('id');
         if ($memberId !== null) {
             $query->whereDoesntHave('bindings', fn (Builder $bindings) => $bindings->where('member_id', $memberId));
         }
@@ -58,30 +63,31 @@ class PlatformController extends Controller
             $query->whereLike('name', '%'.$filters['search'].'%');
         }
 
-        $rebate = $this->rebateSummary();
+        $tiers = PlatformRebateTiers::effective(PointRule::query()->latest('id')->first());
 
         return response()->json($query->paginate(20)->appends($filters)
-            ->through(fn (Platform $record): array => $this->platformData($record, $rebate)));
+            ->through(fn (Platform $record): array => $this->platformData($record, $tiers)));
     }
 
     public function featured(): JsonResponse
     {
-        $platforms = Platform::query()->select(self::PUBLIC_FIELDS)->available()->withPublicReviewCount()->whereNotNull('featured_position')
+        $platforms = Platform::query()->select([...self::PUBLIC_FIELDS, ...self::VIRTUAL_TIER_FIELDS])
+            ->available()->withPublicReviewCount()->whereNotNull('featured_position')
             ->orderBy('featured_position')->limit(10)->get();
 
-        $rebate = $this->rebateSummary();
+        $tiers = PlatformRebateTiers::effective(PointRule::query()->latest('id')->first());
 
-        return response()->json(['data' => $platforms->map(fn (Platform $record): array => $this->platformData($record, $rebate))]);
+        return response()->json(['data' => $platforms->map(fn (Platform $record): array => $this->platformData($record, $tiers))]);
     }
 
     public function show(string $platform): JsonResponse
     {
-        $record = Platform::query()->select([...self::PUBLIC_FIELDS, ...self::INTRODUCTION_FIELDS])
+        $record = Platform::query()->select([...self::PUBLIC_FIELDS, ...self::INTRODUCTION_FIELDS, ...self::VIRTUAL_TIER_FIELDS])
             ->available()->withPublicReviewCount()->findOrFail($platform);
         $rule = PointRule::query()->latest('id')->first();
         $tiers = PlatformRebateTiers::effective($rule);
         return response()->json(['data' => [
-            ...$this->platformData($record, $this->rebateSummary($rule, $tiers)),
+            ...$this->platformData($record, $tiers),
             ...$record->only(self::INTRODUCTION_FIELDS),
             'point_rule' => $this->pointRuleData($rule, $tiers),
             'rebate_tiers' => PlatformRebateTiers::decimals($tiers),
@@ -108,30 +114,14 @@ class PlatformController extends Controller
         ];
     }
 
-    private function rebateSummary(?PointRule $rule = null, ?array $tiers = null): array
-    {
-        if ($tiers === null) {
-            $rule = PointRule::query()->latest('id')->first();
-            $tiers = PlatformRebateTiers::effective($rule);
-        }
-
-        $estimate = PlatformRebateTiers::estimate(
-            $tiers, $rule?->virtual_max_wager_multiplier_micros, $rule?->virtual_max_rebate_percent_micros,
-        );
-
-        return [
-            ...PlatformRebateTiers::summary($tiers),
-            'estimated_rebate_percent' => $tiers === [] ? null : PointRules::display($estimate['percent_micros']),
-        ];
-    }
-
     public function favorites(Request $request): JsonResponse
     {
-        $favorites = $request->user()->favoritePlatforms()->select(self::PUBLIC_FIELDS)->available()->withPublicReviewCount()
+        $favorites = $request->user()->favoritePlatforms()->select([...self::PUBLIC_FIELDS, ...self::VIRTUAL_TIER_FIELDS])
+            ->available()->withPublicReviewCount()
             ->orderByPivot('created_at', 'desc')->orderByDesc('platforms.id')->paginate(20);
-        $rebate = $this->rebateSummary();
+        $tiers = PlatformRebateTiers::effective(PointRule::query()->latest('id')->first());
 
-        return response()->json($favorites->through(fn (Platform $record): array => $this->platformData($record, $rebate)))
+        return response()->json($favorites->through(fn (Platform $record): array => $this->platformData($record, $tiers)))
             ->header('Cache-Control', 'private, no-store');
     }
 
@@ -248,11 +238,19 @@ class PlatformController extends Controller
         ]);
     }
 
-    private function platformData(Platform $platform, array $rebate): array
+    private function platformData(Platform $platform, array $tiers): array
     {
-        return [...$platform->only(self::PUBLIC_FIELDS), ...$rebate,
+        $estimate = PlatformRebateTiers::estimate(
+            $tiers, $platform->virtual_max_wager_multiplier_micros, $platform->virtual_max_rebate_percent_micros,
+        );
+
+        return [
+            ...$platform->only(self::PUBLIC_FIELDS),
+            ...PlatformRebateTiers::summary($tiers),
+            'estimated_rebate_percent' => $tiers === [] ? null : PointRules::display($estimate['percent_micros']),
             'review_count' => (int) $platform->review_count,
-            'member_review_count' => (int) $platform->member_review_count];
+            'member_review_count' => (int) $platform->member_review_count,
+        ];
     }
 
     private function bindingData(PlatformBinding $binding, bool $detail = false): array

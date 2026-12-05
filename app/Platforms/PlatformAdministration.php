@@ -6,6 +6,8 @@ use App\Jobs\RetryPlatformQuery;
 use App\Models\Platform;
 use App\Models\PlatformFundTask;
 use App\Models\User;
+use App\Points\PlatformRebateTiers;
+use App\Points\PointRules;
 use App\Storage\PublicImages;
 use Closure;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -237,6 +239,13 @@ class PlatformAdministration
             $position->ignore($platform);
         }
 
+        $requiresVirtualPair = true;
+        if ($platform->hasPartialVirtualTier()) {
+            $previousTier = $platform->virtualTierFormState();
+            $submittedTier = array_replace(array_fill_keys(array_keys($previousTier), null), array_intersect_key($data, $previousTier));
+            $requiresVirtualPair = array_map(fn (mixed $value): mixed => blank($value) ? null : $value, $submittedTier) !== $previousTier;
+        }
+
         $profile = Validator::make($data, [
             'name' => 'required|string|max:120',
             'promotion_url' => 'required|string|max:2048|url:https',
@@ -249,8 +258,21 @@ class PlatformAdministration
             'rating' => 'required|numeric|between:1,5|decimal:0,1',
             'guarantee_amount_brl' => 'nullable|numeric|between:0,9999999999.99|decimal:0,2',
             'max_rebate_percent' => 'nullable|numeric|between:0,100|decimal:0,6',
+            'virtual_max_wager_multiplier' => [
+                ...PlatformRebateTiers::VIRTUAL_MULTIPLIER_RULES, ...($requiresVirtualPair ? ['required_with:virtual_max_rebate_percent'] : []),
+            ],
+            'virtual_max_rebate_percent' => [
+                ...PlatformRebateTiers::VIRTUAL_PERCENT_RULES, ...($requiresVirtualPair ? ['required_with:virtual_max_wager_multiplier'] : []),
+            ],
             'featured_position' => ['nullable', 'integer', 'between:1,10', $position],
         ], ['featured_position.unique' => '该精选位置已被占用。'])->validate();
+
+        foreach (['virtual_max_wager_multiplier', 'virtual_max_rebate_percent'] as $field) {
+            if (array_key_exists($field, $profile)) {
+                $profile[$field.'_micros'] = filled($profile[$field]) ? PointRules::toUnits((string) $profile[$field]) : null;
+                unset($profile[$field]);
+            }
+        }
 
         try {
             return DB::transaction(function () use ($platform, $operator, $profile, $draft): Platform {
