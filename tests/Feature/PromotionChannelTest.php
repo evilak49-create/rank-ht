@@ -31,6 +31,17 @@ class PromotionChannelTest extends TestCase
         $this->assertTrue(Schema::hasIndex('promotion_conversion_events', 'promotion_meta_pending'));
     }
 
+    public function test_legacy_promotion_links_use_the_configured_member_site_domain(): void
+    {
+        config(['app.url' => 'https://rank.09vip.cc']);
+        $defaultDomain = app(\App\Pwa\PwaConfiguration::class)->read()['host'];
+        $legacy = PromotionChannel::create(['name' => 'Legacy channel']);
+        $assigned = PromotionChannel::create(['name' => 'Assigned channel', 'promotion_host' => 'promo.example.test']);
+
+        $this->assertSame('https://'.$defaultDomain.'/go/'.$legacy->code, $legacy->promotionUrl());
+        $this->assertSame('https://promo.example.test/go/'.$assigned->code, $assigned->promotionUrl());
+    }
+
     public function test_channel_list_can_create_a_channel_and_save_daily_expenses(): void
     {
         \App\Models\SiteDomain::create(['host' => 'promo.example.test', 'purpose' => 'channel']);

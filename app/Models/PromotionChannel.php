@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Pwa\PwaConfiguration;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Model;
@@ -24,7 +25,8 @@ class PromotionChannel extends Model
 
     public function promotionUrl(): string
     {
-        $origin = $this->promotion_host === null ? rtrim(config('app.url'), '/') : 'https://'.$this->promotion_host;
+        $host = $this->promotion_host ?? app(PwaConfiguration::class)->read()['host'];
+        $origin = $host === null ? rtrim(config('app.url'), '/') : 'https://'.$host;
 
         return $origin.route('promotion.visit', ['channel' => $this->code], absolute: false);
     }
