@@ -96,12 +96,13 @@ class MemberAuthController extends Controller
                     $sms->consume($data['phone'], 'register', $data['code']);
                 }
 
+                $channelId = $attribution->channelId($request);
                 $member = Member::create([
                     'phone' => $data['phone'],
                     'password' => $data['password'],
                     'phone_verified_at' => $mode === 'sms' ? now() : null,
-                    'promotion_channel_id' => $attribution->channelId($request),
-                    'promotion_click_id' => $attribution->clickId($request),
+                    'promotion_channel_id' => $channelId,
+                    'promotion_click_id' => $channelId === null ? null : $attribution->clickId($request, $channelId),
                     ...$origin->attributes(),
                 ]);
                 if (filled($data['invite_code'] ?? null)) {

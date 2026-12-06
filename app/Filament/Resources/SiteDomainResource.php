@@ -16,6 +16,7 @@ use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Validation\Rule;
 
@@ -70,14 +71,23 @@ class SiteDomainResource extends Resource
 
     public static function table(Table $table): Table
     {
-        return $table->defaultSort('id', 'desc')->columns([
-            TextColumn::make('host')->label('域名')->searchable(),
-            TextColumn::make('purpose')->label('用途')->badge()->formatStateUsing(fn (string $state): string => SiteDomain::PURPOSES[$state]),
-            TextColumn::make('created_at')->label('添加时间')->dateTime()->sortable(),
-        ])->filters([SelectFilter::make('purpose')->label('用途')->options(SiteDomain::PURPOSES)])
+        return $table->defaultSort('id', 'desc')
+            ->modifyQueryUsing(fn (Builder $query): Builder => $query->withExists('promotionChannel'))
+            ->columns([
+                TextColumn::make('host')->label('域名')->searchable(),
+                TextColumn::make('purpose')->label('用途')->badge()->formatStateUsing(fn (string $state): string => SiteDomain::PURPOSES[$state]),
+                TextColumn::make('promotion_channel_exists')->label('渠道绑定')
+                    ->state(fn (SiteDomain $record): ?string => $record->promotion_channel_exists ? '已绑定' : null),
+                TextColumn::make('created_at')->label('添加时间')->dateTime()->sortable(),
+            ])
+            ->filters([SelectFilter::make('purpose')->label('用途')->options(SiteDomain::PURPOSES)])
             ->recordActions([
-                EditAction::make()->label('编辑')->modalHeading('编辑域名'),
-                DeleteAction::make()->label('删除')->modalHeading('删除域名'),
+                EditAction::make()->label('编辑')->modalHeading('编辑域名')
+                    ->hidden(fn (SiteDomain $record): bool => (bool) $record->promotion_channel_exists)
+                    ->using(fn (SiteDomain $record, array $data): bool => $record->whileUnbound(fn (SiteDomain $domain): bool => $domain->update($data))),
+                DeleteAction::make()->label('删除')->modalHeading('删除域名')
+                    ->hidden(fn (SiteDomain $record): bool => (bool) $record->promotion_channel_exists)
+                    ->using(fn (SiteDomain $record): ?bool => $record->whileUnbound(fn (SiteDomain $domain): ?bool => $domain->delete())),
             ]);
     }
 

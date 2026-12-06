@@ -5,6 +5,7 @@ namespace App\Filament\Resources;
 use App\Filament\Resources\PromotionChannelResource\Pages\CreatePromotionChannel;
 use App\Filament\Resources\PromotionChannelResource\Pages\ListPromotionChannels;
 use App\Models\PromotionChannel;
+use App\Models\SiteDomain;
 use App\Models\User;
 use App\Promotion\PromotionReport;
 use Filament\Actions\Action;
@@ -66,6 +67,15 @@ class PromotionChannelResource extends Resource
     {
         return $schema->components([
             TextInput::make('name')->label('渠道名称')->required()->maxLength(100),
+            Select::make('site_domain_id')->label('渠道域名')
+                ->options(fn (?PromotionChannel $record) => $record?->site_domain_id !== null
+                    ? [$record->site_domain_id => $record->promotion_host]
+                    : SiteDomain::query()->availableForPromotion($record)->orderBy('host')->pluck('host', 'id'))
+                ->selectablePlaceholder(fn (?PromotionChannel $record): bool => $record?->exists === true)
+                ->required(fn (?PromotionChannel $record): bool => ! $record?->exists)
+                ->disabled(fn (?PromotionChannel $record): bool => $record?->site_domain_id !== null)
+                ->searchable()->rules(['integer'])
+                ->helperText('可选择域名管理中用途为「渠道」的空闲域名。绑定后，直接访问该域名的注册会归到此渠道。'),
             Textarea::make('notes')->label('渠道备注')->maxLength(2000),
             Select::make('promotion_method')->label('推广方式')
                 ->options(['kwai' => 'Kwai', 'facebook' => 'Facebook'])
@@ -130,14 +140,14 @@ class PromotionChannelResource extends Resource
                             default => null,
                         },
                     ])
-                    ->using(function (PromotionChannel $record, array $data): PromotionChannel {
-                        $record->fillPromotionSettings($data)->save();
+                    ->using(function (Action $action, PromotionChannel $record, array $data): PromotionChannel {
+                        ActionForm::submit($action, fn () => $record->savePromotionSettings($data));
 
-                        return $record;
+                        return $record->refresh();
                     }),
                 DeleteAction::make()->label('删除')->modalHeading('删除渠道')
                     ->authorize(fn (PromotionChannel $record): bool => self::canDelete($record))
-                    ->modalDescription('删除后，推广网址将失效。已归因会员和历史推广数据会保留。'),
+                    ->modalDescription('删除后，域名停止归因。已归因会员、历史推广数据和域名绑定记录会保留。'),
                 Action::make('expense')->label('录入或修改费用')->authorize(fn (): bool => self::canCreate())
                     ->modalHeading('每日推广费用')
                     ->fillForm(fn (PromotionChannel $record): array => [

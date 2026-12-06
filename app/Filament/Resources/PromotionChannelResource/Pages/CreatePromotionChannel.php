@@ -4,7 +4,6 @@ namespace App\Filament\Resources\PromotionChannelResource\Pages;
 
 use App\Filament\Resources\PromotionChannelResource;
 use App\Models\PromotionChannel;
-use App\Models\SiteDomain;
 use Filament\Resources\Pages\CreateRecord;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Validation\ValidationException;
@@ -17,14 +16,10 @@ class CreatePromotionChannel extends CreateRecord
 
     protected function handleRecordCreation(array $data): Model
     {
-        $host = SiteDomain::query()->where('purpose', SiteDomain::CHANNEL)->inRandomOrder()->value('host');
-        if ($host === null) {
-            throw ValidationException::withMessages(['data.name' => '请先在域名管理中添加用途为「渠道」的域名。']);
+        try {
+            return (new PromotionChannel)->savePromotionSettings($data);
+        } catch (ValidationException $exception) {
+            throw ValidationException::withMessages(['data.site_domain_id' => $exception->errors()['site_domain_id']]);
         }
-
-        $channel = new PromotionChannel(['promotion_host' => $host]);
-        $channel->fillPromotionSettings($data)->save();
-
-        return $channel;
     }
 }

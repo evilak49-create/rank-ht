@@ -12,9 +12,10 @@ class PromotionTrackingController extends Controller
 {
     public function view(Request $request, PromotionAttribution $attribution, PromotionTracking $tracking): JsonResponse
     {
-        $click = $attribution->clickId($request);
+        [$click, $cookie] = $attribution->landing($request);
+        $response = response()->json(['data' => $click ? $tracking->view($click) : null]);
 
-        return response()->json(['data' => $click ? $tracking->view($click) : null]);
+        return $cookie === null ? $response : $response->withCookie($cookie);
     }
 
     public function pending(Request $request, PromotionTracking $tracking): JsonResponse

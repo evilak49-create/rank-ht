@@ -44,7 +44,9 @@ class PromotionChannelTest extends TestCase
 
     public function test_channel_list_can_create_a_channel_and_save_daily_expenses(): void
     {
-        \App\Models\SiteDomain::create(['host' => 'promo.example.test', 'purpose' => 'channel']);
+        $domains = collect(['promo', 'kwai', 'facebook'])->map(fn ($host) => \App\Models\SiteDomain::create([
+            'host' => $host.'.example.test', 'purpose' => 'channel',
+        ]));
         $admin = \App\Models\User::factory()->create();
         $admin->forceFill(['panel_enabled' => true])->save();
         $admin->roles()->attach(\App\Models\AdminRole::create([
@@ -54,7 +56,7 @@ class PromotionChannelTest extends TestCase
         $this->get('/admin/promotion-channels')->assertOk()->assertDontSee('回传配置');
         $this->get('/admin/promotion-channels/create')->assertOk();
         \Livewire\Livewire::test(\App\Filament\Resources\PromotionChannelResource\Pages\CreatePromotionChannel::class)
-            ->fillForm(['name' => 'Ground team', 'notes' => 'East entrance'])
+            ->fillForm(['name' => 'Ground team', 'notes' => 'East entrance', 'site_domain_id' => $domains[0]->id])
             ->call('create')->assertHasNoErrors();
         $channel = PromotionChannel::query()->sole();
         \Livewire\Livewire::test(\App\Filament\Resources\PromotionChannelResource\Pages\ListPromotionChannels::class)
@@ -69,7 +71,7 @@ class PromotionChannelTest extends TestCase
         $createPage = \App\Filament\Resources\PromotionChannelResource\Pages\CreatePromotionChannel::class;
         \Livewire\Livewire::test($createPage)
             ->assertFormFieldIsHidden('meta_pixel_id')->assertFormFieldIsHidden('kwai_pixel_id')
-            ->fillForm(['name' => 'Kwai ads', 'promotion_method' => 'kwai', 'kwai_pixel_id' => 'KWAI-1'])
+            ->fillForm(['name' => 'Kwai ads', 'promotion_method' => 'kwai', 'kwai_pixel_id' => 'KWAI-1', 'site_domain_id' => $domains[1]->id])
             ->assertFormFieldIsHidden('meta_pixel_id')->assertFormFieldIsVisible('kwai_access_token')
             ->call('create')->assertHasFormErrors(['kwai_access_token' => 'required'])
             ->fillForm(['kwai_access_token' => 'token-fixture'])->call('create')->assertHasNoFormErrors();
@@ -79,7 +81,7 @@ class PromotionChannelTest extends TestCase
         $this->assertNull($kwai->meta_pixel_id);
 
         \Livewire\Livewire::test($createPage)
-            ->fillForm(['name' => 'Facebook ads', 'promotion_method' => 'kwai', 'kwai_pixel_id' => 'unused', 'kwai_access_token' => 'unused-token'])
+            ->fillForm(['name' => 'Facebook ads', 'promotion_method' => 'kwai', 'kwai_pixel_id' => 'unused', 'kwai_access_token' => 'unused-token', 'site_domain_id' => $domains[2]->id])
             ->fillForm(['promotion_method' => 'facebook', 'meta_pixel_id' => '1234567891'])
             ->assertFormFieldIsVisible('meta_pixel_id')->assertFormFieldIsHidden('kwai_pixel_id')
             ->call('create')->assertHasNoFormErrors();
@@ -223,6 +225,55 @@ class PromotionChannelTest extends TestCase
             'phone' => '11912345678', 'password' => 'example-pass-123', 'code' => $code,
         ])->assertCreated();
         $this->assertEquals($last->id, Member::query()->sole()->promotion_channel_id);
+    }
+
+    public function test_channel_domain_tracks_direct_visits_and_has_priority_over_another_channels_cookie(): void
+    {
+        $domain = \App\Models\SiteDomain::create(['host' => 'promo.example.test', 'purpose' => 'channel']);
+        $channel = (new PromotionChannel)->savePromotionSettings([
+            'name' => 'Domain channel', 'site_domain_id' => $domain->id,
+            'promotion_method' => 'facebook', 'meta_pixel_id' => '1234567890',
+        ]);
+        $other = PromotionChannel::create(['name' => 'Legacy channel']);
+        $origin = 'https://'.$domain->host;
+        $visit = $this->get("/go/{$other->code}")->assertRedirect('/');
+        $this->withCredentials()->withCookie('promotion_visit', $visit->getCookie('promotion_visit')->getValue());
+        $response = $this->postJson($origin.'/api/v1/promotion-events/view', [], ['Referer' => $origin.'/?fbclid=direct'])
+            ->assertOk()->assertJsonPath('data.pixel_id', '1234567890')->assertCookie('promotion_visit');
+        $this->withCookie('promotion_visit', $response->getCookie('promotion_visit')->getValue());
+        $this->postJson($origin.'/api/v1/promotion-events/view')->assertJsonPath('data.event_id', $response->json('data.event_id'));
+        $this->assertSame(1, DB::table('promotion_visits')->where('promotion_channel_id', $channel->id)->count());
+        $this->assertSame(1, DB::table('promotion_clicks')->where('promotion_channel_id', $channel->id)->count());
+
+        Log::spy();
+        $code = null;
+        $this->postJson($origin.'/api/v1/auth/sms-code', ['phone' => '11912345678', 'purpose' => 'register'])->assertAccepted();
+        Log::shouldHaveReceived('debug')->withArgs(function (string $message, array $context) use (&$code): bool {
+            $code = $context['code'] ?? null;
+
+            return $message === 'Local SMS simulation' && is_string($code);
+        });
+        $this->postJson($origin.'/api/v1/auth/register', ['phone' => '11912345678', 'password' => 'example-pass-123', 'code' => $code])
+            ->assertCreated()->assertJsonPath('has_ad_tracking', true);
+        $this->assertSame($channel->id, Member::query()->sole()->promotion_channel_id);
+
+        $this->travel(20)->days();
+        $returnVisit = $this->postJson($origin.'/api/v1/promotion-events/view')
+            ->assertJsonPath('data.event_id', $response->json('data.event_id'));
+        $this->withCookie('promotion_visit', $returnVisit->getCookie('promotion_visit')->getValue())->travel(11)->days();
+        $this->assertNotSame($response->json('data.event_id'),
+            $this->postJson($origin.'/api/v1/promotion-events/view')->assertOk()->json('data.event_id'));
+
+        $secondDomain = \App\Models\SiteDomain::create(['host' => 'second.example.test', 'purpose' => 'channel']);
+        (new PromotionChannel)->savePromotionSettings(['name' => 'Other domain channel', 'site_domain_id' => $secondDomain->id]);
+        $this->get('https://'.$secondDomain->host.'/go/'.$channel->code.'?fbclid=original')
+            ->assertRedirect($origin.'/go/'.$channel->code.'?fbclid=original');
+
+        $attribution = app(\App\Promotion\PromotionAttribution::class);
+        $direct = \Illuminate\Http\Request::create($origin.'/api/v1/auth/register');
+        $this->assertSame($channel->id, $attribution->channelId($direct));
+        $channel->delete();
+        $this->assertNull($attribution->channelId($direct));
     }
 
     public function test_tracked_channel_records_the_three_conversions_and_keeps_credentials_on_the_server(): void

@@ -7,7 +7,6 @@ use App\Models\PointQuote;
 use App\Models\PromotionChannel;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -20,12 +19,12 @@ class PromotionTracking
 
     private const META_EVENTS = ['view' => 'PageView', 'registration' => 'CompleteRegistration', 'rebate' => 'Purchase'];
 
-    public function click(Request $request, PromotionChannel $channel, string $visitor): array
+    public function click(array $parameters, PromotionChannel $channel, string $visitor): array
     {
         $meta = $channel->meta_pixel_id;
-        $facebookClick = $meta ? $this->clickParameter($request->query('fbclid'), 512) : null;
+        $facebookClick = $meta ? $this->clickParameter($parameters['fbclid'] ?? null, 512) : null;
         $kwaiClick = $channel->kwai_pixel_id && $channel->kwai_access_token
-            ? $this->clickParameter($request->query('kwai_click_id') ?? $request->query('click_id') ?? $request->query('clickid'), 10000) : null;
+            ? $this->clickParameter($parameters['kwai_click_id'] ?? $parameters['click_id'] ?? $parameters['clickid'] ?? null, 10000) : null;
         if ($meta === null && $kwaiClick === null) {
             return [null, null];
         }

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Filament\Resources\PromotionChannelResource\Pages\CreatePromotionChannel;
+use App\Filament\Resources\PromotionChannelResource\Pages\ListPromotionChannels;
 use App\Filament\Resources\SiteDomainResource\Pages\CreateSiteDomain;
 use App\Filament\Resources\SiteDomainResource\Pages\ListSiteDomains;
 use App\Models\AdminRole;
@@ -29,7 +30,7 @@ class SiteDomainManagementTest extends TestCase
         $this->actingAs($admin, 'web')->get('/admin/domains')->assertForbidden();
 
         Livewire::test(CreatePromotionChannel::class)->fillForm(['name' => 'Needs a domain'])
-            ->call('create')->assertHasFormErrors(['name']);
+            ->call('create')->assertHasFormErrors(['site_domain_id']);
         $this->assertDatabaseCount('promotion_channels', 0);
 
         $admin->roles()->attach(AdminRole::create(['name' => 'Domain operator', 'permissions' => ['system.manage-domains']]));
@@ -40,10 +41,17 @@ class SiteDomainManagementTest extends TestCase
         Livewire::test(CreateSiteDomain::class)->fillForm(['host' => 'install.example.test', 'purpose' => 'pwa'])
             ->call('create')->assertHasNoErrors();
 
-        Livewire::test(CreatePromotionChannel::class)->fillForm(['name' => 'Campaign'])
+        $domain = SiteDomain::where('host', 'promo.example.test')->sole();
+        $pwaDomain = SiteDomain::where('host', 'install.example.test')->sole();
+        Livewire::test(CreatePromotionChannel::class)->fillForm(['name' => 'PWA is unavailable', 'site_domain_id' => $pwaDomain->id])
+            ->call('create')->assertHasFormErrors(['site_domain_id']);
+        Livewire::test(CreatePromotionChannel::class)->fillForm(['name' => 'Campaign', 'site_domain_id' => $domain->id])
             ->call('create')->assertHasNoErrors();
         $channel = PromotionChannel::query()->sole();
-        $this->assertSame('https://promo.example.test/go/'.$channel->code, $channel->promotionUrl());
+        $this->assertSame($domain->id, $channel->site_domain_id);
+        $this->assertSame('https://promo.example.test', $channel->promotionUrl());
+        Livewire::test(CreatePromotionChannel::class)->fillForm(['name' => 'Duplicate', 'site_domain_id' => $domain->id])
+            ->call('create')->assertHasFormErrors(['site_domain_id']);
         $this->get('/go/'.$channel->code)->assertRedirect('/');
 
         $pwa = app(PwaConfiguration::class);
@@ -104,5 +112,50 @@ class SiteDomainManagementTest extends TestCase
         $this->assertModelMissing($domain);
         $this->assertSame($url, $channel->refresh()->promotionUrl());
         $this->get('/go/'.$channel->code)->assertRedirect('/');
+    }
+
+    public function test_binding_a_legacy_channel_reserves_the_domain_even_after_the_channel_is_deleted(): void
+    {
+        $admin = User::factory()->create(['panel_enabled' => true]);
+        $admin->roles()->attach(AdminRole::create(['name' => 'Operator', 'permissions' => [
+            'members.view', 'members.manage-promotion-channels', SiteDomain::MANAGE,
+        ]]));
+        $this->actingAs($admin, 'web');
+        $domain = SiteDomain::create(['host' => 'promo.example.test', 'purpose' => 'channel']);
+        $free = SiteDomain::create(['host' => 'free.example.test', 'purpose' => 'channel']);
+        $channel = PromotionChannel::create(['name' => 'Legacy channel']);
+
+        Livewire::test(ListPromotionChannels::class)->callAction(TestAction::make('edit')->table($channel), data: [
+            'site_domain_id' => $domain->id,
+        ])->assertHasNoActionErrors();
+        $this->assertTrue($channel->refresh()->siteDomain->is($domain));
+        $page = Livewire::test(CreatePromotionChannel::class);
+        $this->assertSame([$free->id => $free->host], $page->instance()->form->getComponent('site_domain_id')->getOptions());
+
+        Livewire::test(ListSiteDomains::class)
+            ->assertActionHidden(TestAction::make('edit')->table($domain))
+            ->assertActionHidden(TestAction::make('delete')->table($domain));
+        $channel->delete();
+        Livewire::test(CreatePromotionChannel::class)->fillForm(['name' => 'Duplicate', 'site_domain_id' => $domain->id])
+            ->call('create')->assertHasFormErrors(['site_domain_id']);
+    }
+
+    public function test_migration_binds_only_unique_legacy_hosts(): void
+    {
+        $migration = require database_path('migrations/2026_12_06_000001_bind_promotion_channels_to_site_domains.php');
+        $migration->down();
+        $unique = SiteDomain::create(['host' => 'unique.example.test', 'purpose' => 'channel']);
+        $shared = SiteDomain::create(['host' => 'shared.example.test', 'purpose' => 'channel']);
+        $first = PromotionChannel::create(['name' => 'Unique', 'promotion_host' => $unique->host]);
+        $second = PromotionChannel::create(['name' => 'Shared A', 'promotion_host' => $shared->host]);
+        $third = PromotionChannel::create(['name' => 'Shared B', 'promotion_host' => $shared->host]);
+
+        $migration->up();
+        $this->assertSame($unique->id, $first->refresh()->site_domain_id);
+        $this->assertNull($second->refresh()->site_domain_id);
+        $this->assertNull($third->refresh()->site_domain_id);
+        $this->assertFalse(SiteDomain::query()->availableForPromotion()->whereKey($shared->id)->exists());
+        $this->assertFalse(SiteDomain::query()->availableForPromotion($second)->whereKey($shared->id)->exists());
+        $this->get('/go/'.$second->code)->assertRedirect('/');
     }
 }
