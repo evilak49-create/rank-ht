@@ -45,7 +45,7 @@ class PromotionChannelTest extends TestCase
     public function test_channel_list_can_create_a_channel_and_save_daily_expenses(): void
     {
         $domains = collect(['promo', 'kwai', 'facebook'])->map(fn ($host) => \App\Models\SiteDomain::create([
-            'host' => $host.'.example.test', 'purpose' => 'channel',
+            'host' => $host.'.test', 'purpose' => 'channel',
         ]));
         $admin = \App\Models\User::factory()->create();
         $admin->forceFill(['panel_enabled' => true])->save();
@@ -229,13 +229,13 @@ class PromotionChannelTest extends TestCase
 
     public function test_channel_domain_tracks_direct_visits_and_has_priority_over_another_channels_cookie(): void
     {
-        $domain = \App\Models\SiteDomain::create(['host' => 'promo.example.test', 'purpose' => 'channel']);
+        $domain = \App\Models\SiteDomain::create(['host' => 'promo.com.br', 'purpose' => 'channel']);
         $channel = (new PromotionChannel)->savePromotionSettings([
             'name' => 'Domain channel', 'site_domain_id' => $domain->id,
             'promotion_method' => 'facebook', 'meta_pixel_id' => '1234567890',
         ]);
         $other = PromotionChannel::create(['name' => 'Legacy channel']);
-        $origin = 'https://'.$domain->host;
+        $origin = 'https://www.'.$domain->host;
         $visit = $this->get("/go/{$other->code}")->assertRedirect('/');
         $this->withCredentials()->withCookie('promotion_visit', $visit->getCookie('promotion_visit')->getValue());
         $response = $this->postJson($origin.'/api/v1/promotion-events/view', [], ['Referer' => $origin.'/?fbclid=direct'])
@@ -264,14 +264,16 @@ class PromotionChannelTest extends TestCase
         $this->assertNotSame($response->json('data.event_id'),
             $this->postJson($origin.'/api/v1/promotion-events/view')->assertOk()->json('data.event_id'));
 
-        $secondDomain = \App\Models\SiteDomain::create(['host' => 'second.example.test', 'purpose' => 'channel']);
+        $secondDomain = \App\Models\SiteDomain::create(['host' => 'second.test', 'purpose' => 'channel']);
         (new PromotionChannel)->savePromotionSettings(['name' => 'Other domain channel', 'site_domain_id' => $secondDomain->id]);
         $this->get('https://'.$secondDomain->host.'/go/'.$channel->code.'?fbclid=original')
-            ->assertRedirect($origin.'/go/'.$channel->code.'?fbclid=original');
+            ->assertRedirect('https://'.$domain->host.'/go/'.$channel->code.'?fbclid=original');
 
         $attribution = app(\App\Promotion\PromotionAttribution::class);
         $direct = \Illuminate\Http\Request::create($origin.'/api/v1/auth/register');
         $this->assertSame($channel->id, $attribution->channelId($direct));
+        $this->assertSame($channel->id, $attribution->channelId(\Illuminate\Http\Request::create('https://mail.'.$domain->host.'/')));
+        $this->assertNull($attribution->channelId(\Illuminate\Http\Request::create('https://notpromo.com.br/')));
         $channel->delete();
         $this->assertNull($attribution->channelId($direct));
     }

@@ -119,8 +119,16 @@ class PromotionAttribution
 
     private function domainChannel(Request $request): ?PromotionChannel
     {
-        return SiteDomain::query()->where('purpose', SiteDomain::CHANNEL)->where('host', $request->getHost())
-            ->with('promotionChannel')->first()?->promotionChannel;
+        $host = rtrim($request->getHost(), '.');
+        $domains = SiteDomain::query()->where('purpose', SiteDomain::CHANNEL)->with('promotionChannel');
+        $exact = (clone $domains)->where('host', $host)->first()?->promotionChannel;
+        if ($exact !== null || substr_count($host, '.') < 2) {
+            return $exact;
+        }
+
+        $root = RegistrableDomain::fromHost($host);
+
+        return $root === null || $root === $host ? null : $domains->where('host', $root)->first()?->promotionChannel;
     }
 
     private function read(Request $request): array

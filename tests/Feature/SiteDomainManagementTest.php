@@ -36,20 +36,28 @@ class SiteDomainManagementTest extends TestCase
         $admin->roles()->attach(AdminRole::create(['name' => 'Domain operator', 'permissions' => ['system.manage-domains']]));
         $this->get('/admin/domains')->assertOk();
         $this->get('/admin/domains/create')->assertOk();
-        Livewire::test(CreateSiteDomain::class)->fillForm(['host' => 'PROMO.example.test', 'purpose' => 'channel'])
+        Livewire::test(CreateSiteDomain::class)->fillForm(['host' => 'PROMO.com.br', 'purpose' => 'channel'])
+            ->call('create')->assertHasNoErrors();
+        Livewire::test(CreateSiteDomain::class)->fillForm(['host' => 'www.promo.com.br', 'purpose' => 'channel'])
             ->call('create')->assertHasNoErrors();
         Livewire::test(CreateSiteDomain::class)->fillForm(['host' => 'install.example.test', 'purpose' => 'pwa'])
             ->call('create')->assertHasNoErrors();
 
-        $domain = SiteDomain::where('host', 'promo.example.test')->sole();
+        $domain = SiteDomain::where('host', 'promo.com.br')->sole();
+        $subdomain = SiteDomain::where('host', 'www.promo.com.br')->sole();
+        SiteDomain::create(['host' => 'com.br', 'purpose' => SiteDomain::CHANNEL]);
         $pwaDomain = SiteDomain::where('host', 'install.example.test')->sole();
         Livewire::test(CreatePromotionChannel::class)->fillForm(['name' => 'PWA is unavailable', 'site_domain_id' => $pwaDomain->id])
+            ->call('create')->assertHasFormErrors(['site_domain_id']);
+        $create = Livewire::test(CreatePromotionChannel::class);
+        $this->assertSame([$domain->id => $domain->host], $create->instance()->form->getComponent('site_domain_id')->getOptions());
+        $create->fillForm(['name' => 'Subdomain', 'site_domain_id' => $subdomain->id])
             ->call('create')->assertHasFormErrors(['site_domain_id']);
         Livewire::test(CreatePromotionChannel::class)->fillForm(['name' => 'Campaign', 'site_domain_id' => $domain->id])
             ->call('create')->assertHasNoErrors();
         $channel = PromotionChannel::query()->sole();
         $this->assertSame($domain->id, $channel->site_domain_id);
-        $this->assertSame('https://promo.example.test', $channel->promotionUrl());
+        $this->assertSame('https://promo.com.br', $channel->promotionUrl());
         Livewire::test(CreatePromotionChannel::class)->fillForm(['name' => 'Duplicate', 'site_domain_id' => $domain->id])
             ->call('create')->assertHasFormErrors(['site_domain_id']);
         $this->get('/go/'.$channel->code)->assertRedirect('/');
@@ -57,9 +65,34 @@ class SiteDomainManagementTest extends TestCase
         $pwa = app(PwaConfiguration::class);
         $pwa->save(array_replace($pwa->read(), ['host' => 'install.example.test']));
         $this->assertSame('install.example.test', $pwa->read()['host']);
-        $this->assertNotContains('promo.example.test', $pwa->domains());
+        $this->assertNotContains('promo.com.br', $pwa->domains());
         $this->expectException(ValidationException::class);
-        $pwa->save(array_replace($pwa->read(), ['host' => 'promo.example.test']));
+        $pwa->save(array_replace($pwa->read(), ['host' => 'promo.com.br']));
+    }
+
+    public function test_a_legacy_subdomain_binding_preserves_its_channel_and_reserves_the_root(): void
+    {
+        $admin = User::factory()->create(['panel_enabled' => true]);
+        $admin->roles()->attach(AdminRole::create(['name' => 'Channel operator', 'permissions' => [
+            'members.view', 'members.manage-promotion-channels',
+        ]]));
+        $this->actingAs($admin, 'web');
+        $root = SiteDomain::create(['host' => 'promo.com.br', 'purpose' => SiteDomain::CHANNEL]);
+        $subdomain = SiteDomain::create(['host' => 'www.promo.com.br', 'purpose' => SiteDomain::CHANNEL]);
+        $legacy = PromotionChannel::create(['name' => 'Legacy', 'promotion_host' => $subdomain->host]);
+        $legacy->siteDomain()->associate($subdomain)->save();
+
+        $create = Livewire::test(CreatePromotionChannel::class);
+        $this->assertSame([], $create->instance()->form->getComponent('site_domain_id')->getOptions());
+        $create->fillForm(['name' => 'Conflicting root', 'site_domain_id' => $root->id])
+            ->call('create')->assertHasFormErrors(['site_domain_id']);
+        $request = \Illuminate\Http\Request::create('https://'.$subdomain->host.'/');
+        $this->assertSame($legacy->id, app(\App\Promotion\PromotionAttribution::class)->channelId($request));
+
+        $legacyRoot = PromotionChannel::create(['name' => 'Legacy root', 'promotion_host' => $root->host]);
+        $legacyRoot->siteDomain()->associate($root)->save();
+        $this->assertSame($legacy->id, app(\App\Promotion\PromotionAttribution::class)->channelId($request));
+        $this->get('https://'.$subdomain->host.'/go/'.$legacy->code)->assertRedirect('/');
     }
 
     public function test_domain_list_edits_and_deletes_domains_with_existing_validation(): void
@@ -121,8 +154,8 @@ class SiteDomainManagementTest extends TestCase
             'members.view', 'members.manage-promotion-channels', SiteDomain::MANAGE,
         ]]));
         $this->actingAs($admin, 'web');
-        $domain = SiteDomain::create(['host' => 'promo.example.test', 'purpose' => 'channel']);
-        $free = SiteDomain::create(['host' => 'free.example.test', 'purpose' => 'channel']);
+        $domain = SiteDomain::create(['host' => 'promo.test', 'purpose' => 'channel']);
+        $free = SiteDomain::create(['host' => 'free.test', 'purpose' => 'channel']);
         $channel = PromotionChannel::create(['name' => 'Legacy channel']);
 
         Livewire::test(ListPromotionChannels::class)->callAction(TestAction::make('edit')->table($channel), data: [

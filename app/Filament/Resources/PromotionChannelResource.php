@@ -8,6 +8,7 @@ use App\Models\PromotionChannel;
 use App\Models\SiteDomain;
 use App\Models\User;
 use App\Promotion\PromotionReport;
+use App\Promotion\RegistrableDomain;
 use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
@@ -70,12 +71,15 @@ class PromotionChannelResource extends Resource
             Select::make('site_domain_id')->label('渠道域名')
                 ->options(fn (?PromotionChannel $record) => $record?->site_domain_id !== null
                     ? [$record->site_domain_id => $record->promotion_host]
-                    : SiteDomain::query()->availableForPromotion($record)->orderBy('host')->pluck('host', 'id'))
+                    : SiteDomain::query()->availableForPromotion($record)
+                        ->whereNotIn('host', SiteDomain::promotionRootsReservedBySubdomains($record))
+                        ->orderBy('host')->pluck('host', 'id')
+                        ->filter(fn (string $host): bool => RegistrableDomain::fromHost($host) === $host))
                 ->selectablePlaceholder(fn (?PromotionChannel $record): bool => $record?->exists === true)
                 ->required(fn (?PromotionChannel $record): bool => ! $record?->exists)
                 ->disabled(fn (?PromotionChannel $record): bool => $record?->site_domain_id !== null)
                 ->searchable()->rules(['integer'])
-                ->helperText('可选择域名管理中用途为「渠道」的空闲域名。绑定后，直接访问该域名的注册会归到此渠道。'),
+                ->helperText('请选择用途为「渠道」的空闲根域名，例如 goo.com。该域名和它的子域名都会归到此渠道。'),
             Textarea::make('notes')->label('渠道备注')->maxLength(2000),
             Select::make('promotion_method')->label('推广方式')
                 ->options(['kwai' => 'Kwai', 'facebook' => 'Facebook'])

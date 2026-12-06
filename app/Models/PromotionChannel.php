@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Promotion\RegistrableDomain;
 use App\Pwa\PwaConfiguration;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
@@ -55,8 +56,10 @@ class PromotionChannel extends Model
             if ($channel->site_domain_id === null && (! $channel->exists || filled($selection))) {
                 $domain = SiteDomain::query()->where('purpose', SiteDomain::CHANNEL)
                     ->lockForUpdate()->find($selection);
-                if ($domain === null || ! SiteDomain::query()->availableForPromotion($channel)->whereKey($domain->id)->exists()) {
-                    throw ValidationException::withMessages(['site_domain_id' => '请选择一个尚未绑定的渠道域名。']);
+                if ($domain === null || RegistrableDomain::fromHost($domain->host) !== $domain->host
+                    || ! SiteDomain::query()->availableForPromotion($channel)->whereKey($domain->id)->exists()
+                    || in_array($domain->host, SiteDomain::promotionRootsReservedBySubdomains($channel), true)) {
+                    throw ValidationException::withMessages(['site_domain_id' => '请选择一个可用的渠道根域名。']);
                 }
                 $channel->siteDomain()->associate($domain);
                 $channel->promotion_host = $domain->host;

@@ -9,6 +9,7 @@
         "php": "^8.3",
         "bacon/bacon-qr-code": "^3.0",
         "filament/filament": "^5.11",
+        "jeremykendall/php-domain-parser": "^6.4",
         "laravel/framework": "^13.17",
         "laravel/sanctum": "^4",
         "laravel/tinker": "^3.0",
