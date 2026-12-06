@@ -28,18 +28,31 @@ class AdminLogin extends Login
         $this->ipDenialMessage = null;
         $response = parent::authenticate();
         $user = Filament::auth()->user();
-        if ($response !== null && $user instanceof User) {
-            session()->put(AdminAuthenticatorSession::KEY, AdminAuthenticatorSession::proof($user));
-
-            $destination = parse_url(session()->get('url.intended', ''), PHP_URL_PATH);
-            if (is_string($destination)
-                && rtrim(rawurldecode($destination), '/') === AdminAccountResource::getUrl('index', isAbsolute: false)
-                && ! AdminAccountResource::canViewAny()) {
-                session()->forget('url.intended');
-            }
+        if ($response === null || ! $user instanceof User) {
+            return $response;
         }
 
-        return $response;
+        session()->put(AdminAuthenticatorSession::KEY, AdminAuthenticatorSession::proof($user));
+        $this->redirect($this->loginDestination());
+
+        return null;
+    }
+
+    private function loginDestination(): string
+    {
+        $dashboard = Dashboard::getUrl(isAbsolute: false);
+        $destination = parse_url((string) session()->pull('url.intended', ''));
+        $path = $destination['path'] ?? '';
+        if ($path !== $dashboard && ! str_starts_with($path, $dashboard.'/')) {
+            return $dashboard;
+        }
+
+        if (rtrim(rawurldecode($path), '/') === AdminAccountResource::getUrl('index', isAbsolute: false)
+            && ! AdminAccountResource::canViewAny()) {
+            return $dashboard;
+        }
+
+        return isset($destination['query']) ? $path.'?'.$destination['query'] : $path;
     }
 
     protected function isUserAllowedToAccessPanel(Authenticatable $user): bool

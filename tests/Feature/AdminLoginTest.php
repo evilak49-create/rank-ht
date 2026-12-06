@@ -33,13 +33,15 @@ class AdminLoginTest extends TestCase
 
         $this->assertAuthenticated('web');
         $this->assertDatabaseHas('users', ['username' => 'operator', 'email' => null]);
-        $this->get('/admin')->assertRedirect(route('filament.admin.auth.multi-factor-authentication.set-up-required'));
-        $this->get(route('filament.admin.auth.multi-factor-authentication.set-up-required'))->assertOk();
+        $setupPath = route('filament.admin.auth.multi-factor-authentication.set-up-required', absolute: false);
+        $this->get('https://qvip.com/admin')->assertRedirect('https://qvip.com'.$setupPath);
+        $this->get('https://qvip.com'.$setupPath)->assertOk();
         $provider = AdminAppAuthentication::make();
         $secret = $provider->generateSecret();
         $this->assertStringStartsWith('data:image/', $provider->generateQrCodeDataUri($secret));
         $provider->saveSecret(auth('web')->user(), $secret);
-        $this->get('/admin')->assertOk();
+        $this->get('https://qvip.com'.$setupPath)->assertRedirect('https://qvip.com/admin');
+        $this->get('https://qvip.com/admin')->assertOk();
     }
 
     public function test_an_enrolled_admin_needs_a_valid_totp_to_sign_in(): void
@@ -74,9 +76,22 @@ class AdminLoginTest extends TestCase
 
         $requestedPage = '/admin/admin-accounts?tableSearch=manager';
         $this->get($requestedPage)->assertRedirect('/admin/login');
-        Livewire::test(AdminLogin::class)->fillForm(['username' => 'manager', 'password' => '12345'])
+        $login = Livewire::test(AdminLogin::class)->fillForm(['username' => 'manager', 'password' => '12345'])
             ->call('authenticate')->assertHasNoFormErrors()->assertRedirect(url($requestedPage));
+        $this->assertSame($requestedPage, $login->effects['redirect']);
         $this->get($requestedPage)->assertOk();
+    }
+
+    public function test_login_removes_the_host_from_a_previous_admin_destination(): void
+    {
+        $staff = User::factory()->create(['username' => 'operator', 'password' => '12345']);
+        $staff->forceFill(['panel_enabled' => true])->save();
+        $this->withSession(['url.intended' => 'https://rank.09vip.cc/admin/members?tableSearch=member']);
+
+        $login = Livewire::test(AdminLogin::class)->fillForm(['username' => 'operator', 'password' => '12345'])
+            ->call('authenticate')->assertHasNoFormErrors();
+
+        $this->assertSame('/admin/members?tableSearch=member', $login->effects['redirect']);
     }
 
     public function test_login_reports_the_ip_used_for_allowlist_comparison(): void
