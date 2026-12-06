@@ -66,7 +66,11 @@ class AdminLoginTest extends TestCase
         $staff = User::factory()->create(['username' => 'restricted', 'password' => 'secret-password']);
         $staff->forceFill(['panel_enabled' => true, 'admin_allowed_ips' => ['198.51.100.0/24']])->save();
         Livewire::test(AdminLogin::class)->fillForm(['username' => 'restricted', 'password' => 'secret-password'])
-            ->call('authenticate')->assertHasFormErrors(['username']);
+            ->call('authenticate')->assertHasFormErrors(['username'])
+            ->assertSee('IP：不在许可名单内')
+            ->fillForm(['password' => 'incorrect-password'])
+            ->call('authenticate')->assertHasFormErrors(['username'])
+            ->assertSee('账号或密码错误。')->assertDontSee('IP：不在许可名单内');
         $this->assertGuest('web');
         $this->get('/admin/login')->assertOk();
 

@@ -19,9 +19,12 @@ use SensitiveParameter;
 
 class AdminLogin extends Login
 {
+    private bool $ipDenied = false;
+
     #[Exposed]
     public function authenticate(): ?LoginResponse
     {
+        $this->ipDenied = false;
         $response = parent::authenticate();
         $user = Filament::auth()->user();
         if ($response !== null && $user instanceof User) {
@@ -33,8 +36,13 @@ class AdminLogin extends Login
 
     protected function isUserAllowedToAccessPanel(Authenticatable $user): bool
     {
-        return $user instanceof User && parent::isUserAllowedToAccessPanel($user)
-            && app(AdminIpAccess::class)->allows($user, request());
+        if (! $user instanceof User || ! parent::isUserAllowedToAccessPanel($user)) {
+            return false;
+        }
+
+        $this->ipDenied = ! app(AdminIpAccess::class)->allows($user, request());
+
+        return ! $this->ipDenied;
     }
 
     #[Unexposed]
@@ -61,6 +69,8 @@ class AdminLogin extends Login
 
     protected function throwFailureValidationException(): never
     {
-        throw ValidationException::withMessages(['data.username' => '账号或密码错误。']);
+        throw ValidationException::withMessages([
+            'data.username' => $this->ipDenied ? 'IP：不在许可名单内' : '账号或密码错误。',
+        ]);
     }
 }
