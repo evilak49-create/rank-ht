@@ -6,6 +6,7 @@ use App\Filament\Pages\AdminLogin;
 use App\Auth\AdminAppAuthentication;
 use App\Auth\AdminAuthenticatorSession;
 use App\Auth\AdminIpAccess;
+use App\Models\AdminRole;
 use App\Models\User;
 use Filament\Auth\MultiFactor\App\AppAuthentication;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -49,18 +50,33 @@ class AdminLoginTest extends TestCase
         $secret = $provider->generateSecret();
         $staff->saveAppAuthenticationSecret($secret);
         $this->assertNotSame($secret, $staff->getRawOriginal('admin_totp_secret'));
+        $this->get('/admin/admin-accounts?tableSearch=operator')->assertRedirect('/admin/login');
         $login = Livewire::test(AdminLogin::class)->fillForm(['username' => 'operator', 'password' => '12345'])
             ->call('authenticate')->assertHasNoFormErrors();
         $this->assertGuest('web');
         $login->set('data.multiFactor.app.code', $provider->getCurrentCode($staff))
-            ->call('authenticate')->assertHasNoFormErrors();
+            ->call('authenticate')->assertHasNoFormErrors()->assertRedirect('/admin');
         $this->assertAuthenticatedAs($staff, 'web');
+        $this->get('/admin/admin-accounts')->assertForbidden();
         $page = $this->get('/admin')->assertOk();
         $this->assertSame(1, preg_match('/wire:snapshot="([^"]+)"/', $page->getContent(), $match));
         $payload = ['components' => [['snapshot' => html_entity_decode($match[1], ENT_QUOTES), 'updates' => [], 'calls' => []]]];
         $this->withSession([AdminAuthenticatorSession::KEY => null])
             ->postJson(EndpointResolver::updatePath(), $payload, ['X-Livewire' => 'true'])
             ->assertRedirect('/admin/login');
+    }
+
+    public function test_an_account_manager_returns_to_the_requested_accounts_page(): void
+    {
+        $staff = User::factory()->create(['username' => 'manager', 'password' => '12345']);
+        $staff->forceFill(['panel_enabled' => true])->save();
+        $staff->roles()->attach(AdminRole::create(['name' => 'Accounts', 'permissions' => ['system.manage-admins']]));
+
+        $requestedPage = '/admin/admin-accounts?tableSearch=manager';
+        $this->get($requestedPage)->assertRedirect('/admin/login');
+        Livewire::test(AdminLogin::class)->fillForm(['username' => 'manager', 'password' => '12345'])
+            ->call('authenticate')->assertHasNoFormErrors()->assertRedirect(url($requestedPage));
+        $this->get($requestedPage)->assertOk();
     }
 
     public function test_login_reports_the_ip_used_for_allowlist_comparison(): void

@@ -5,6 +5,7 @@ namespace App\Filament\Pages;
 use App\Auth\AdminCredentials;
 use App\Auth\AdminAuthenticatorSession;
 use App\Auth\AdminIpAccess;
+use App\Filament\Resources\AdminAccountResource;
 use App\Models\User;
 use Filament\Auth\Http\Responses\Contracts\LoginResponse;
 use Filament\Auth\Pages\Login;
@@ -29,6 +30,13 @@ class AdminLogin extends Login
         $user = Filament::auth()->user();
         if ($response !== null && $user instanceof User) {
             session()->put(AdminAuthenticatorSession::KEY, AdminAuthenticatorSession::proof($user));
+
+            $destination = parse_url(session()->get('url.intended', ''), PHP_URL_PATH);
+            if (is_string($destination)
+                && rtrim(rawurldecode($destination), '/') === AdminAccountResource::getUrl('index', isAbsolute: false)
+                && ! AdminAccountResource::canViewAny()) {
+                session()->forget('url.intended');
+            }
         }
 
         return $response;
