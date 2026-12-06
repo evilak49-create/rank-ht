@@ -70,7 +70,7 @@ class SiteDomainManagementTest extends TestCase
         $pwa->save(array_replace($pwa->read(), ['host' => 'promo.com.br']));
     }
 
-    public function test_a_legacy_subdomain_binding_preserves_its_channel_and_reserves_the_root(): void
+    public function test_a_root_binding_takes_priority_over_a_legacy_subdomain_binding(): void
     {
         $admin = User::factory()->create(['panel_enabled' => true]);
         $admin->roles()->attach(AdminRole::create(['name' => 'Channel operator', 'permissions' => [
@@ -91,8 +91,11 @@ class SiteDomainManagementTest extends TestCase
 
         $legacyRoot = PromotionChannel::create(['name' => 'Legacy root', 'promotion_host' => $root->host]);
         $legacyRoot->siteDomain()->associate($root)->save();
-        $this->assertSame($legacy->id, app(\App\Promotion\PromotionAttribution::class)->channelId($request));
+        $this->assertSame($legacyRoot->id, app(\App\Promotion\PromotionAttribution::class)->channelId($request));
         $this->get('https://'.$subdomain->host.'/go/'.$legacy->code)->assertRedirect('/');
+        $this->get('https://'.$root->host.'/go/'.$legacy->code)->assertRedirect('/');
+        $this->assertDatabaseHas('promotion_visits', ['promotion_channel_id' => $legacyRoot->id]);
+        $this->assertDatabaseMissing('promotion_visits', ['promotion_channel_id' => $legacy->id]);
     }
 
     public function test_domain_list_edits_and_deletes_domains_with_existing_validation(): void

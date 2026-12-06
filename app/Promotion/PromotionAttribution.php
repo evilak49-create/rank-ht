@@ -23,7 +23,9 @@ class PromotionAttribution
     public function visit(Request $request, PromotionChannel $channel): RedirectResponse
     {
         $domainChannel = $this->domainChannel($request);
-        if ($domainChannel !== null && ! $domainChannel->is($channel) && $channel->site_domain_id !== null) {
+        if ($domainChannel !== null && ! $domainChannel->is($channel) && $channel->site_domain_id !== null
+            && $channel->promotion_host !== null
+            && $this->rootHost($request->getHost()) !== $this->rootHost($channel->promotion_host)) {
             $target = $channel->promotionUrl().'/go/'.$channel->code;
             $query = $request->getQueryString();
 
@@ -120,15 +122,21 @@ class PromotionAttribution
     private function domainChannel(Request $request): ?PromotionChannel
     {
         $host = rtrim($request->getHost(), '.');
+        $root = $this->rootHost($host);
         $domains = SiteDomain::query()->where('purpose', SiteDomain::CHANNEL)->with('promotionChannel');
-        $exact = (clone $domains)->where('host', $host)->first()?->promotionChannel;
-        if ($exact !== null || substr_count($host, '.') < 2) {
-            return $exact;
+        $rootChannel = (clone $domains)->where('host', $root)->first()?->promotionChannel;
+        if ($rootChannel !== null || $root === $host) {
+            return $rootChannel;
         }
 
-        $root = RegistrableDomain::fromHost($host);
+        return $domains->where('host', $host)->first()?->promotionChannel;
+    }
 
-        return $root === null || $root === $host ? null : $domains->where('host', $root)->first()?->promotionChannel;
+    private function rootHost(string $host): string
+    {
+        $host = rtrim($host, '.');
+
+        return substr_count($host, '.') < 2 ? $host : (RegistrableDomain::fromHost($host) ?? $host);
     }
 
     private function read(Request $request): array
