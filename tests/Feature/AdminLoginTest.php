@@ -5,9 +5,11 @@ namespace Tests\Feature;
 use App\Filament\Pages\AdminLogin;
 use App\Auth\AdminAppAuthentication;
 use App\Auth\AdminAuthenticatorSession;
+use App\Auth\AdminIpAccess;
 use App\Models\User;
 use Filament\Auth\MultiFactor\App\AppAuthentication;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Livewire\Livewire;
 use Livewire\Mechanisms\HandleRequests\EndpointResolver;
 use Tests\TestCase;
@@ -61,16 +63,28 @@ class AdminLoginTest extends TestCase
             ->assertRedirect('/admin/login');
     }
 
+    public function test_login_reports_the_ip_used_for_allowlist_comparison(): void
+    {
+        $access = app(AdminIpAccess::class);
+        $request = Request::create('/admin/login', server: [
+            'REMOTE_ADDR' => '173.245.48.10', 'HTTP_CF_CONNECTING_IP' => '2001:db8::5',
+        ]);
+        $this->assertSame('2001:db8::5', $access->clientIp($request));
+
+        $request->server->set('REMOTE_ADDR', '203.0.113.5');
+        $this->assertSame('203.0.113.5', $access->clientIp($request));
+    }
+
     public function test_ip_allowlist_is_specific_to_the_account_and_applies_to_existing_sessions(): void
     {
         $staff = User::factory()->create(['username' => 'restricted', 'password' => 'secret-password']);
         $staff->forceFill(['panel_enabled' => true, 'admin_allowed_ips' => ['198.51.100.0/24']])->save();
         Livewire::test(AdminLogin::class)->fillForm(['username' => 'restricted', 'password' => 'secret-password'])
             ->call('authenticate')->assertHasFormErrors(['username'])
-            ->assertSee('IP：不在许可名单内')
+            ->assertSee('IP：127.0.0.1 不在许可名单内')
             ->fillForm(['password' => 'incorrect-password'])
             ->call('authenticate')->assertHasFormErrors(['username'])
-            ->assertSee('账号或密码错误。')->assertDontSee('IP：不在许可名单内');
+            ->assertSee('账号或密码错误。')->assertDontSee('不在许可名单内');
         $this->assertGuest('web');
         $this->get('/admin/login')->assertOk();
 

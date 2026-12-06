@@ -16,13 +16,20 @@ final class AdminIpAccess
             return true;
         }
 
+        $ip = $this->clientIp($request);
+
+        return $ip !== null && IpUtils::checkIp($ip, $rules);
+    }
+
+    public function clientIp(Request $request): ?string
+    {
         $ip = $this->normalize($request->server('REMOTE_ADDR'));
         $trustedEdges = [...Cloudflare::PROXIES, ...config('admin_access.trusted_edge_proxies', [])];
         if ($ip !== null && IpUtils::checkIp($ip, $trustedEdges)) {
             $ip = $this->normalize($request->header('CF-Connecting-IP'));
         }
 
-        return $ip !== null && IpUtils::checkIp($ip, $rules);
+        return $ip;
     }
 
     public static function validRule(string $rule): bool
