@@ -20,6 +20,14 @@ class PromotionReport
         return $instant->setTimezone($this->clock->current($instant))->toDateString();
     }
 
+    /** @return array{from: string, until: string} */
+    public function defaultPeriod(): array
+    {
+        $until = $this->today();
+
+        return ['from' => Carbon::parse($until, 'UTC')->subDays(29)->toDateString(), 'until' => $until];
+    }
+
     public function query(Builder $query, string $from, string $until): Builder
     {
         $timezone = $this->clock->current(now()->utc());

@@ -159,6 +159,34 @@ class PromotionChannelTest extends TestCase
             ->assertActionHidden(\Filament\Actions\Testing\TestAction::make('delete')->table($other));
     }
 
+    public function test_channel_list_defaults_to_thirty_business_dates_and_accepts_a_custom_period(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-07 01:00:00', 'UTC'));
+        $admin = \App\Models\User::factory()->create(['panel_enabled' => true]);
+        $admin->roles()->attach(\App\Models\AdminRole::create([
+            'name' => 'Promotion reader', 'permissions' => ['members.view'],
+        ]));
+        $this->actingAs($admin, 'web');
+        $channel = PromotionChannel::create(['name' => 'Period fixture']);
+        foreach (['2026-11-06' => '40.00', '2026-11-07' => '10.00', '2026-12-06' => '20.00', '2026-12-07' => '80.00'] as $date => $expense) {
+            app(\App\Promotion\PromotionReport::class)->saveExpense($channel, $date, $expense);
+            DB::table('promotion_visits')->insert([
+                'promotion_channel_id' => $channel->id, 'business_date' => $date, 'visitor_id' => (string) \Illuminate\Support\Str::uuid(),
+            ]);
+        }
+
+        $list = \Livewire\Livewire::test(\App\Filament\Resources\PromotionChannelResource\Pages\ListPromotionChannels::class);
+        $this->assertSame(['from' => '2026-11-07', 'until' => '2026-12-06'], $list->instance()->getTableFilterState('period'));
+        $row = $list->instance()->getTableRecords()->first();
+        $this->assertEquals(2, $row->visit_count);
+        $this->assertEquals(3000, $row->expense_cents);
+
+        $list->filterTable('period', ['from' => '2026-11-06', 'until' => '2026-11-06']);
+        $row = $list->instance()->getTableRecords()->first();
+        $this->assertEquals(1, $row->visit_count);
+        $this->assertEquals(4000, $row->expense_cents);
+    }
+
     public function test_report_counts_first_post_binding_deposit_once_on_its_business_date(): void
     {
         $this->travelTo(\Illuminate\Support\Carbon::parse('2026-11-27 12:00:00', 'UTC'));

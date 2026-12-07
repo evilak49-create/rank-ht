@@ -106,9 +106,9 @@ class PromotionChannelResource extends Resource
         return $table->defaultSort('id', 'desc')
             ->modifyQueryUsing(function (Builder $query, HasTable $livewire) use ($report): Builder {
                 $period = $livewire->getTableFilterState('period');
-                $today = $report->today();
-                $from = $period['from'] ?? $today;
-                $until = $period['until'] ?? $today;
+                $defaults = $report->defaultPeriod();
+                $from = $period['from'] ?? $defaults['from'];
+                $until = $period['until'] ?? $defaults['until'];
 
                 return $report->query($query, min($from, $until), max($from, $until));
             })
@@ -125,7 +125,7 @@ class PromotionChannelResource extends Resource
             ])
             ->filters([
                 Filter::make('period')->label('统计日期')->schema([
-                    DatePicker::make('from')->label('开始日期')->default(fn (): string => $report->today()),
+                    DatePicker::make('from')->label('开始日期')->default(fn (): string => $report->defaultPeriod()['from']),
                     DatePicker::make('until')->label('结束日期')->default(fn (): string => $report->today()),
                 ]),
                 Filter::make('channel')->label('渠道编号')
