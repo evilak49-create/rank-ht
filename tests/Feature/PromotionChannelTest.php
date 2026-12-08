@@ -256,6 +256,17 @@ class PromotionChannelTest extends TestCase
         $this->assertEquals(4, $report->query(PromotionChannel::query(), '2026-12-05', '2026-12-07')->sole()->visit_count);
     }
 
+    public function test_landing_requests_use_separate_rate_limits_for_clients_on_the_same_trusted_proxy(): void
+    {
+        $this->withServerVariables(['REMOTE_ADDR' => '173.245.48.10']);
+        $path = '/api/v1/promotion-events/view';
+        for ($attempt = 0; $attempt < 15; $attempt++) {
+            $this->postJson($path, [], ['CF-Connecting-IP' => '203.0.113.11'])->assertOk();
+        }
+        $this->postJson($path, [], ['CF-Connecting-IP' => '203.0.113.11'])->assertTooManyRequests();
+        $this->postJson($path, [], ['CF-Connecting-IP' => '203.0.113.22'])->assertOk();
+    }
+
     public function test_latest_promotion_visit_is_deduplicated_and_persisted_on_registration(): void
     {
         $first = PromotionChannel::create(['name' => 'Facebook']);

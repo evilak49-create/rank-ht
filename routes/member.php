@@ -31,7 +31,7 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('api/v1')->middleware(PreventClientApiCaching::class)->group(function (): void {
     Route::get('health', fn () => response()->json(['status' => 'ok']));
     Route::post('visitor-activity', VisitorActivityController::class)->middleware('throttle:60,1,visitor-activity');
-    Route::post('promotion-events/view', [PromotionTrackingController::class, 'view'])->middleware('throttle:15,1,promotion-event-view');
+    Route::post('promotion-events/view', [PromotionTrackingController::class, 'view'])->middleware('throttle:promotion-event-view');
     Route::get('support', [SupportController::class, 'index']);
     Route::get('support/conversation', [SupportController::class, 'conversation'])->middleware('throttle:support-conversation');
     Route::post('support/chat', [SupportController::class, 'chat'])->middleware('throttle:8,1,support-chat');

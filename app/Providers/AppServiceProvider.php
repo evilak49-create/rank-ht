@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Auth\LocalLogSmsSender;
 use App\Auth\MemberPhone;
 use App\Auth\PersistentSessionGuard;
+use App\Auth\RegistrationOrigin;
 use App\Auth\SmsChallenges;
 use App\RedPackets\PixChannel;
 use App\RedPackets\SimulatedPixChannel;
@@ -66,6 +67,8 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(10)->by('ip:'.$request->ip()),
             Limit::perMinute(1)->by('phone:'.MemberPhone::normalize($request->input('phone'))),
         ]);
+        RateLimiter::for('promotion-event-view', fn (Request $request): Limit => Limit::perMinute(15)
+            ->by(RegistrationOrigin::clientIp($request) ?? $request->ip()));
         RateLimiter::for('support-conversation', fn (Request $request): array => [
             Limit::perMinute(360)->by('ip:'.$request->ip()),
             Limit::perMinute(60)->by('browser:'.hash('sha256', $request->session()->getId())),
