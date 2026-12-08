@@ -3,6 +3,7 @@
 namespace App\Promotion;
 
 use App\Activities\BusinessClock;
+use App\Auth\RegistrationOrigin;
 use App\Models\PromotionChannel;
 use App\Models\SiteDomain;
 use Illuminate\Http\RedirectResponse;
@@ -71,11 +72,15 @@ class PromotionAttribution
         [$visitor, , $previousClickAt] = $this->read($request);
         $visitor = Str::isUuid($visitor) ? $visitor : (string) Str::uuid();
 
-        DB::table('promotion_visits')->insertOrIgnore([
-            'promotion_channel_id' => $channel->id,
-            'business_date' => $date,
-            'visitor_id' => $visitor,
-        ]);
+        $ip = RegistrationOrigin::clientIp($request);
+        if ($ip !== null) {
+            DB::table('promotion_visits')->insertOrIgnore([
+                'promotion_channel_id' => $channel->id,
+                'business_date' => $date,
+                'visitor_id' => (string) Str::uuid(),
+                'ip_fingerprint' => hash_hmac('sha256', 'promotion-visit:'.$channel->id.':'.$ip, config('app.key')),
+            ]);
+        }
 
         $previous = $reuseClick ? $this->clickId($request, $channel->id) : null;
         [$click, $facebookClick] = $parameters === [] && $previous !== null

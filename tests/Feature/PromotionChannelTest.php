@@ -225,6 +225,37 @@ class PromotionChannelTest extends TestCase
         $this->assertNull($saturday->expense_cents);
     }
 
+    public function test_channel_visits_count_unique_client_ips_across_the_selected_period(): void
+    {
+        $channel = PromotionChannel::create(['name' => 'IP report fixture']);
+        $url = '/go/'.$channel->code;
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-06 16:00:00', 'UTC'));
+        $first = $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.11'])->get($url)->assertRedirect('/');
+        $this->get($url, ['CF-Connecting-IP' => '203.0.113.23'])->assertRedirect('/');
+        $this->withCookie('promotion_visit', $first->getCookie('promotion_visit')->getValue());
+        $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.22'])->get($url)->assertRedirect('/');
+        $this->withServerVariables(['REMOTE_ADDR' => '173.245.48.10'])
+            ->get($url, ['CF-Connecting-IP' => '2001:db8::1'])->assertRedirect('/');
+        $this->get($url, ['CF-Connecting-IP' => '2001:db8:0:0:0:0:0:1'])->assertRedirect('/');
+
+        $this->travel(1)->days();
+        $this->withServerVariables(['REMOTE_ADDR' => '::ffff:203.0.113.11'])->get($url)->assertRedirect('/');
+        $report = app(\App\Promotion\PromotionReport::class);
+        $this->assertEquals(3, $report->query(PromotionChannel::query(), '2026-12-06', '2026-12-07')->sole()->visit_count);
+        $this->assertEquals(1, $report->query(PromotionChannel::query(), '2026-12-07', '2026-12-07')->sole()->visit_count);
+        $this->assertDatabaseCount('promotion_visits', 4);
+
+        $this->withServerVariables(['REMOTE_ADDR' => '173.245.48.10'])->get($url)->assertRedirect('/');
+        $this->assertDatabaseCount('promotion_visits', 4);
+        $legacyVisitor = (string) \Illuminate\Support\Str::uuid();
+        foreach (['2026-12-05', '2026-12-06'] as $date) {
+            DB::table('promotion_visits')->insert([
+                'promotion_channel_id' => $channel->id, 'business_date' => $date, 'visitor_id' => $legacyVisitor,
+            ]);
+        }
+        $this->assertEquals(4, $report->query(PromotionChannel::query(), '2026-12-05', '2026-12-07')->sole()->visit_count);
+    }
+
     public function test_latest_promotion_visit_is_deduplicated_and_persisted_on_registration(): void
     {
         $first = PromotionChannel::create(['name' => 'Facebook']);

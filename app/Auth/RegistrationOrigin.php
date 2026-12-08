@@ -23,29 +23,40 @@ class RegistrationOrigin
 
     public static function fromRequest(Request $request): self
     {
-        $remote = (string) $request->server('REMOTE_ADDR');
-        $trusted = IpUtils::checkIp($remote, [...Cloudflare::PROXIES, ...config('services.registration.trusted_edge_proxies', [])]);
-        $ip = $remote;
+        [$ip, $trusted] = self::connection($request);
         $country = null;
         if ($trusted) {
-            $edgeIp = $request->header('CF-Connecting-IP');
-            $ip = filter_var($edgeIp, FILTER_VALIDATE_IP) !== false ? $edgeIp : null;
             $edgeCountry = strtoupper((string) $request->header('CF-IPCountry'));
             $country = $edgeCountry !== 'XX' && preg_match('/\A[A-Z]{2}\z/', $edgeCountry) ? $edgeCountry : null;
-        }
-        $binaryIp = is_string($ip) ? @inet_pton($ip) : false;
-        if ($binaryIp !== false && strlen($binaryIp) === 16 && substr($binaryIp, 0, 12) === str_repeat("\0", 10)."\xff\xff") {
-            $binaryIp = substr($binaryIp, 12);
         }
         $device = $request->cookie(self::COOKIE);
         $knownDevice = is_string($device) && preg_match('/\A[a-zA-Z0-9]{64}\z/', $device) === 1;
 
         return new self(
-            $binaryIp === false ? null : inet_ntop($binaryIp),
+            $ip,
             $country,
             $knownDevice ? $device : Str::random(64),
             $knownDevice,
         );
+    }
+
+    public static function clientIp(Request $request): ?string
+    {
+        return self::connection($request)[0];
+    }
+
+    /** @return array{?string, bool} */
+    private static function connection(Request $request): array
+    {
+        $remote = (string) $request->server('REMOTE_ADDR');
+        $trusted = IpUtils::checkIp($remote, [...Cloudflare::PROXIES, ...config('services.registration.trusted_edge_proxies', [])]);
+        $ip = $trusted ? $request->header('CF-Connecting-IP') : $remote;
+        $binaryIp = filter_var($ip, FILTER_VALIDATE_IP) !== false ? inet_pton($ip) : false;
+        if ($binaryIp !== false && strlen($binaryIp) === 16 && substr($binaryIp, 0, 12) === str_repeat("\0", 10)."\xff\xff") {
+            $binaryIp = substr($binaryIp, 12);
+        }
+
+        return [$binaryIp === false ? null : inet_ntop($binaryIp), $trusted];
     }
 
     public function cookie(): Cookie

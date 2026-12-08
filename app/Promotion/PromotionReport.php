@@ -33,7 +33,7 @@ class PromotionReport
         $timezone = $this->clock->current(now()->utc());
         $start = Carbon::parse($from, $timezone)->startOfDay()->utc();
         $end = Carbon::parse($until, $timezone)->startOfDay()->addDay()->utc();
-        $visits = DB::table('promotion_visits')->selectRaw('COUNT(DISTINCT visitor_id)')
+        $visits = DB::table('promotion_visits')->selectRaw('COUNT(DISTINCT COALESCE(ip_fingerprint, visitor_id))')
             ->whereColumn('promotion_channel_id', 'promotion_channels.id')->whereBetween('business_date', [$from, $until]);
         $registrations = DB::table('members')->selectRaw('COUNT(*)')
             ->whereColumn('promotion_channel_id', 'promotion_channels.id')
